@@ -70,6 +70,9 @@ def cmd_rec(a):
             send(s, "stop")
     for l in other:
         print(l)
+    # descarta muestras de una ejecución anterior que quedasen en cola (t_ms se reinicia al cambiar de modo)
+    cut = max([i for i in range(1, len(rows)) if rows[i][0] < rows[i - 1][0]], default=0)
+    rows = rows[cut:]
     if a.out:
         with open(a.out, "w", newline="") as f:
             w = csv.writer(f)

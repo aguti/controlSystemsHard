@@ -1,6 +1,7 @@
 #include "control.h"
 #include "motor.h"
 #include "board.h"
+#include <math.h>
 
 #define RAD_PER_COUNT (6.28318531f / COUNTS_PER_REV)
 #define LOG_N 1024u
@@ -20,14 +21,20 @@ static uint32_t log_cnt;
 
 void control_init(void)
 {
-    g_par.pid.kp = 1.0f;
-    g_par.pid.ki = 0.0f;
-    g_par.pid.kd = 0.0f;
-    g_par.pid.tf = 0.002f;
+    /* Sintonía final (ver README): planta G(s) = K/(s(tau s+1)), K ~ 48 rad/s/duty, tau ~ 34 ms.
+     * PD por asignación de polos (zeta = 1, wn = 35 rad/s) + integral "anti-atasco" (sólo con el eje
+     * parado fuera de la banda) + compensación de rozamiento + banda muerta de +-1 cuenta. */
+    g_par.pid.kp = 0.87f;
+    g_par.pid.ki = 20.0f;
+    g_par.pid.kd = 0.0287f;
+    g_par.pid.tf = 0.008f;
     g_par.pid.ts = CTRL_TS;
     g_par.pid.umax = 1.0f;
-    g_par.pid.ffric = 0.0f;
-    g_par.pid.fband = 0.5f * RAD_PER_COUNT;
+    g_par.pid.ffric = 0.03f;
+    g_par.pid.fband = 0.5f * RAD_PER_COUNT;   /* con error 0 no se aplica compensación */
+    g_par.pid.izone = 0.1f;
+    g_par.pid.dband = 1.5f * RAD_PER_COUNT;   /* |e| <= 1 cuenta (0.77 grados) */
+    g_par.pid.vstall = 0.6f;                  /* integra sólo con el eje atascado */
     g_par.step_counts = COUNTS_PER_REV / 2.0f;
     g_par.period_ms = 2000;
     g_par.open_duty = 0.0f;
@@ -108,7 +115,10 @@ void control_tick(void)
     case MODE_PID:
         /* escalón de media vuelta en t = 0, P, 2P, ... siempre en el mismo sentido */
         if (tm % g_par.period_ms == 0) ref += g_par.step_counts;
-        u = pid_update((pid_ctrl_t *)&g_par.pid, (float)(ref * RAD_PER_COUNT), pos * RAD_PER_COUNT);
+        /* La consigna se acumula con decimales (sin deriva a largo plazo), pero el lazo sigue
+         * la cuenta entera más próxima: así el error puede ser exactamente 0 en reposo y no
+         * aparece un ciclo límite entre dos cuentas. */
+        u = pid_update((pid_ctrl_t *)&g_par.pid, (float)(lround(ref) * RAD_PER_COUNT), pos * RAD_PER_COUNT);
         break;
     }
     motor_set(u);

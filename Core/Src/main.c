@@ -3,7 +3,7 @@
  * NUCLEO-F446RE + X-NUCLEO-IHM04A1. Escalón de media vuelta cada 2 s, siempre en el mismo sentido.
  *
  * Protocolo serie (460800 8N1, líneas terminadas en '\n'):
- *   run | stop | open <duty> <ms> | kp|ki|kd|tf|umax|ff|fband <v> | step <cuentas>
+ *   run | stop | open <duty> <ms> | kp|ki|kd|tf|umax|ff|fband|izone|dband|vstall <v> | step <cuentas>
  *   period <ms> | log <div> | zero | get | enb <ms> (diagnóstico puente B, máx 100 ms)
  * Salida de datos:  D,<t_ms>,<ref>,<pos>,<u_x1000>,<flags>
  */
@@ -72,9 +72,9 @@ static void print_params(void)
 {
     char b[256];
     snprintf(b, sizeof b,
-             "P,kp=%.4f,ki=%.4f,kd=%.5f,tf=%.4f,umax=%.3f,ff=%.4f,fband=%.4f,step=%.3f,period=%lu,log=%lu,mode=%d,pos=%ld\n",
+             "P,kp=%.4f,ki=%.4f,kd=%.5f,tf=%.4f,umax=%.3f,ff=%.4f,fband=%.4f,izone=%.4f,dband=%.4f,vstall=%.3f,step=%.3f,period=%lu,log=%lu,mode=%d,pos=%ld\n",
              g_par.pid.kp, g_par.pid.ki, g_par.pid.kd, g_par.pid.tf, g_par.pid.umax, g_par.pid.ffric,
-             g_par.pid.fband, g_par.step_counts, (unsigned long)g_par.period_ms, (unsigned long)g_par.log_div,
+             g_par.pid.fband, g_par.pid.izone, g_par.pid.dband, g_par.pid.vstall, g_par.step_counts, (unsigned long)g_par.period_ms, (unsigned long)g_par.log_div,
              (int)control_mode(), (long)encoder_read());
     tx_puts(b);
 }
@@ -96,6 +96,9 @@ static void handle_line(char *l)
     else if (!strcmp(cmd, "umax") && n == 2)  g_par.pid.umax = a;
     else if (!strcmp(cmd, "ff") && n == 2)    g_par.pid.ffric = a;
     else if (!strcmp(cmd, "fband") && n == 2) g_par.pid.fband = a;
+    else if (!strcmp(cmd, "vstall") && n == 2) g_par.pid.vstall = a;
+    else if (!strcmp(cmd, "dband") && n == 2) g_par.pid.dband = a;
+    else if (!strcmp(cmd, "izone") && n == 2) g_par.pid.izone = a;
     else if (!strcmp(cmd, "step") && n == 2)  g_par.step_counts = a;
     else if (!strcmp(cmd, "period") && n == 2 && a >= 1) g_par.period_ms = (uint32_t)a;
     else if (!strcmp(cmd, "log") && n == 2)   g_par.log_div = (uint32_t)a;
@@ -111,6 +114,7 @@ int main(void)
     control_init();
     HAL_UART_Receive_IT(&huart2, &rx_byte, 1);
     tx_puts("I,pid_motor ready\n");
+    control_set_mode(MODE_PID);   /* arranca solo: media vuelta cada 2 s */
     print_params();
 
     uint32_t last_drop = 0;
