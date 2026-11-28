@@ -46,9 +46,9 @@ static void gpio_init(void)
     g.Pin = ENB_PIN; g.Mode = GPIO_MODE_OUTPUT_PP; g.Pull = GPIO_NOPULL; g.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(ENB_PORT, &g);
 
-    /* EN/OCD A: open-drain, empieza deshabilitado */
+    /* EN/OCD A: push-pull (con open-drain + pull-up interno el nivel no basta), empieza deshabilitado */
     HAL_GPIO_WritePin(ENA_PORT, ENA_PIN, GPIO_PIN_RESET);
-    g.Pin = ENA_PIN; g.Mode = GPIO_MODE_OUTPUT_OD; g.Pull = GPIO_PULLUP;
+    g.Pin = ENA_PIN; g.Mode = GPIO_MODE_OUTPUT_PP; g.Pull = GPIO_NOPULL;
     HAL_GPIO_Init(ENA_PORT, &g);
 
     /* LED usuario */

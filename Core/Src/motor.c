@@ -27,6 +27,8 @@ void motor_set(float u)
     }
 }
 
+/* Nota: con EN en push-pull este pin refleja nuestra salida, así que la detección de OCD
+ * no es fiable; se mantiene sólo como indicación. */
 bool motor_fault(void)
 {
     return enabled && HAL_GPIO_ReadPin(ENA_PORT, ENA_PIN) == GPIO_PIN_RESET;
