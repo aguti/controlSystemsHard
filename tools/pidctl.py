@@ -4,7 +4,7 @@
 Ejemplos:
   pidctl.py cmd "kp 2" "get"                       # envía comandos y muestra respuestas
   pidctl.py rec -d 3 -o logs/open.csv "open 0.3 300"   # envía comandos y registra 3 s
-  pidctl.py rec -d 10 -o logs/run.csv "kp 3" "kd 0.05" "run"   (al terminar manda 'stop')
+  pidctl.py rec -d 10 -o logs/run.csv "kp 3" "kd 0.05" "run"   (con --stop lo para al terminar)
   pidctl.py metrics logs/run.csv                   # métricas de cada escalón
 """
 import argparse
@@ -66,7 +66,7 @@ def cmd_rec(a):
             elif l:
                 other.append(l)
     finally:
-        if not a.no_stop:
+        if a.stop:
             send(s, "stop")
     for l in other:
         print(l)
@@ -162,7 +162,7 @@ def main():
     sp = p.add_subparsers(dest="sub", required=True)
     c = sp.add_parser("cmd"); c.add_argument("commands", nargs="+"); c.add_argument("-w", "--wait", type=float, default=0.3)
     r = sp.add_parser("rec"); r.add_argument("commands", nargs="*"); r.add_argument("-d", "--duration", type=float, default=5)
-    r.add_argument("-o", "--out"); r.add_argument("--no-stop", action="store_true")
+    r.add_argument("-o", "--out"); r.add_argument("--stop", action="store_true", help="manda 'stop' al terminar")
     m = sp.add_parser("metrics"); m.add_argument("file")
     mo = sp.add_parser("mon"); mo.add_argument("-d", "--duration", type=float, default=15)
     a = p.parse_args()
