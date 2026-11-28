@@ -81,6 +81,18 @@ def cmd_rec(a):
         print(f"AVISO: {gaps} huecos en t_ms")
 
 
+def cmd_mon(a):
+    """Muestra la posición del encoder cada 0.2 s (girar el eje a mano para comprobarlo)."""
+    s = open_port(a.port, a.baud)
+    t_end = time.time() + a.duration
+    while time.time() < t_end:
+        send(s, "get")
+        for l in read_lines(s, 0.18):
+            if l.startswith("P,"):
+                pos = int(l.rsplit("pos=", 1)[1])
+                print(f"pos = {pos:7d} cuentas  ({pos * 360 / COUNTS_PER_REV:8.1f} grados salida)", flush=True)
+
+
 def load(path):
     with open(path) as f:
         r = csv.DictReader(f)
@@ -149,8 +161,9 @@ def main():
     r = sp.add_parser("rec"); r.add_argument("commands", nargs="*"); r.add_argument("-d", "--duration", type=float, default=5)
     r.add_argument("-o", "--out"); r.add_argument("--no-stop", action="store_true")
     m = sp.add_parser("metrics"); m.add_argument("file")
+    mo = sp.add_parser("mon"); mo.add_argument("-d", "--duration", type=float, default=15)
     a = p.parse_args()
-    {"cmd": cmd_cmd, "rec": cmd_rec, "metrics": cmd_metrics}[a.sub](a)
+    {"cmd": cmd_cmd, "rec": cmd_rec, "metrics": cmd_metrics, "mon": cmd_mon}[a.sub](a)
 
 
 if __name__ == "__main__":

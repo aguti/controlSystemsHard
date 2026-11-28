@@ -115,5 +115,6 @@ void control_tick(void)
     uint8_t fl = (HAL_GPIO_ReadPin(ENA_PORT, ENA_PIN) == GPIO_PIN_SET ? 1u : 0u)
                | (HAL_GPIO_ReadPin(ENB_PORT, ENB_PIN) == GPIO_PIN_SET ? 2u : 0u);
     if (mode != MODE_IDLE) push_sample((float)ref, pos, u, fl);
-    if ((t_ms & 0xFF) == 0) HAL_GPIO_TogglePin(LED_PORT, LED_PIN);
+    /* LED LD2 (PA5) a 1 Hz: 500 ms encendido / 500 ms apagado -> indica que el lazo de 1 kHz corre */
+    if (t_ms % 500u == 0) HAL_GPIO_TogglePin(LED_PORT, LED_PIN);
 }
