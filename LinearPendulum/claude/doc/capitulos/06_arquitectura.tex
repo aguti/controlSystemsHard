@@ -110,7 +110,7 @@ El ancho de banda es un compromiso. Si es mayor, el observador sigue mejor los c
 \begin{itemize}
   \item \textbf{Captura}: se pasa al LQR cuando la varilla está a menos de \ang{20} de la vertical y gira a menos de \SI{4}{\radian\per\second}. La ventana de ángulo es lo bastante amplia para no tener que ``acertar'' la vertical. La de velocidad evita capturar un péndulo que pasa por arriba demasiado rápido para frenarlo. En el \cref{sec:captura-ventana} se comprueba que estrecharla no mejora nada.
   \item \textbf{Pérdida}: si en equilibrio se superan los \ang{40}, se vuelve al swing-up, que intentará subirlo otra vez. Hay histéresis entre \ang{20} y \ang{40}, así que no hay conmutaciones repetidas en la frontera.
-  \item \textbf{Fallo}: si el carro supera $\pm\SI{19}{\centi\metre}$ o se pulsa un final, el motor se para y el control termina.
+  \item \textbf{Fallo}: si el carro supera $\pm\SI{19}{\centi\metre}$ o se pulsa un final, el motor se para y el control termina. En el \cref{cap:perturbaciones} se añade un estado de frenado que evita llegar a este corte cuando un empujón es demasiado grande.
 \end{itemize}
 
 \section{Una sola implementación de referencia}

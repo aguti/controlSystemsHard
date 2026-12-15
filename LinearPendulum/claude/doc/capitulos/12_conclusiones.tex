@@ -31,6 +31,8 @@ La \cref{fig:final} muestra la última prueba completa (\fich{logs/full\_video\_
   \label{tab:final}
 \end{table}
 
+Ante empujones grandes, el controlador actual añade el frenado y el nuevo swing-up del \cref{cap:perturbaciones}. En la prueba \fich{full\_video\_4}, 11 caídas provocadas con el dedo se recuperaron en unos \SI{0,4}{\second} cada una, sin ningún fallo y con el carro como mucho a \SI{18,2}{\centi\metre} (\cref{fig:pushhw}).
+
 \section{Evolución}
 
 \begin{figure}[ht]
@@ -51,6 +53,7 @@ La \cref{fig:final} muestra la última prueba completa (\fich{logs/full\_video\_
     \fich{sweep\_1} & Barrido de frecuencia: resonancia de la transmisión a \SI{14,5}{\hertz} & Modelo completo; el simulador reproduce la vibración \\
     \fich{full\_3} & $R=1$ y notch de \SI{12}{\hertz}, elegidos sobre una malla de plantas pesimistas & Vibración $\div15$; ángulo $\div3$; captura más brusca (\SI{14}{\centi\metre}) \\
     \fich{full\_video\_3} & Ganancias rígidas durante \SI{1}{\second} tras la captura & Excursión tras la captura: \SI{14}{\centi\metre} $\to$ \SI{5,6}{\centi\metre} \\
+    \fich{full\_video\_4} & Frenado según el punto de parada previsto y nuevo swing-up & Empujones grandes: de corte por posición a recuperación en \SI{0,4}{\second} \\
     \bottomrule
   \end{tabularx}
   \caption{Cada versión y lo que la motivó.}
@@ -85,6 +88,8 @@ La \cref{fig:final} muestra la última prueba completa (\fich{logs/full\_video\_
     \midrule
     Conmutación y seguridad & Captura & $|\theta|<\ang{20}$ y $|\omega|<\SI{4}{\radian\per\second}$ \\
      & Pérdida & $|\theta|>\ang{40}$ $\to$ swing-up \\
+     & Frenado & $|x_{pred}|>\SI{18}{\centi\metre}$ ($a_{stop}=\SI{6}{\metre\per\second\squared}$) o $|\theta|>\ang{40}$; $a=-30\,\hat v$, $|a|\le10$; fin con $|\hat v|<\SI{0,05}{\metre\per\second}$ \\
+     & Recaptura & solo si $|x_{pred}|<\SI{14}{\centi\metre}$ \\
      & Fallo & $|x|>\SI{0,19}{\metre}$ o final pulsado $\to$ motor parado \\
     \bottomrule
   \end{tabularx}
@@ -101,13 +106,15 @@ La \cref{fig:final} muestra la última prueba completa (\fich{logs/full\_video\_
   \item \textbf{Cuando la maqueta no coincide con la simulación, falta algo en el modelo}. La vibración no se resolvió probando filtros a ciegas, sino \emph{midiendo} la respuesta en frecuencia, encontrando la resonancia e incorporándola al simulador.
   \item \textbf{Diseñar para el peor caso plausible}. La planta nominal estaba en el borde de la estabilidad: con el control de entonces, la mitad de las plantas plausibles vibraban. Evaluar sobre una malla o un Monte Carlo de plantas pesimistas fue lo que permitió elegir un compensador que funcionara a la primera.
   \item \textbf{Una sola fuente de verdad}. El mismo controlador en Python y en C, verificado uno contra otro, y las ganancias generadas automáticamente: lo que se simula es lo que se ejecuta.
+  \item \textbf{Saber cuándo renunciar}. Con un recurso limitado (el carril), insistir en el objetivo inmediato (mantener el equilibrio) puede llevar al fallo total. Renunciar a tiempo y empezar de nuevo desde un estado seguro resultó mucho más eficaz que endurecer el control.
   \item \textbf{Registrarlo todo}. Cada prueba deja un CSV. Sin ellos no habría sido posible ninguno de los análisis de este documento.
 \end{enumerate}
 
 \section{Trabajo futuro}
 
 \begin{itemize}
-  \item \textbf{Rechazo de perturbaciones grandes}. Aprovechar mejor el recorrido: por ejemplo, frenar de forma controlada cerca de los extremos en lugar de cortar a \SI{19}{\centi\metre} mientras el ángulo todavía sea recuperable, o usar un control predictivo (MPC) con restricciones de recorrido.
+  \item \textbf{Recapturas más suaves}. Tras una recaptura lejos del centro, las ganancias rígidas producen medio segundo de vibración (\cref{cap:perturbaciones}). Se podrían adaptar a la posición del carro en el momento de la captura.
+  \item \textbf{Aguantar empujones mayores sin caer}. Con el LQR, unos \SI{3}{\radian\per\second} es el límite que impone el carril. Un control predictivo (MPC) con restricciones explícitas de recorrido podría ampliarlo algo, aunque el frenado ya garantiza que el sistema no termina en fallo.
   \item \textbf{Rozamiento del carro}. Reducir el ciclo lento de pegado-deslizamiento, mejor con una mejora mecánica que con compensación.
   \item \textbf{LQG con la resonancia en el modelo}. Diseñar el LQR y el observador sobre el modelo aumentado con los estados del pivote. Podría permitir recuperar ancho de banda sin excitar la resonancia.
   \item \textbf{Medir directamente la posición del pivote}, por ejemplo con un encoder lineal en el carro. Eliminaría la resonancia del lazo de medida.

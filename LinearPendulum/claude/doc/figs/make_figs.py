@@ -224,7 +224,8 @@ def fig_swing():
 # ---------------------------------------------------------------- 6. simulación nominal
 def fig_sim():
     import sim
-    lg, _ = sim.run(8, delay_ticks=1, noise_cnt=1)
+    from ctrl import Gains
+    lg, _ = sim.run(8, gains=Gains(brk_on=0), delay_ticks=1, noise_cnt=1)
     t = lg[:, 0]
     fig, ax = plt.subplots(3, 1, figsize=(W1, 4.0), sharex=True)
     ax[0].plot(t, np.degrees(lg[:, 3]), color=C1)
@@ -508,13 +509,6 @@ def fig_sched():
     save(fig, "sched.pdf")
 
 
-if __name__ == "__main__" and len(sys.argv) == 1:
-    print("figuras en", OUT)
-    for fn in [fig_homing, fig_travel, fig_id_cart, fig_id_pend, fig_swing, fig_sim, fig_full12, fig_sweep, fig_robust,
-               fig_notch, fig_full23_time, fig_catch, fig_stiction, fig_final, fig_evolution, fig_sched]:
-        fn()
-    for fn in [fig_cmp_swing, fig_cmp_full, fig_cmp_vib, fig_cmp_catch]:
-        fn()
 
 
 # ================================================================ comparativas simulación / maqueta
@@ -529,14 +523,16 @@ def _gains(cfg):
         if cfg == "full_1":      # R = 0,05, sin integral, kv = 10/K, sin notch
             design.R = _np.array([[0.05]])
             k = tuple(design.lqr(integral=0)[0])
-            return Gains(k=k, kv=10 / K_CART, afilt=(), k2=())
+            return Gains(k=k, kv=10 / K_CART, afilt=(), k2=(), brk_on=0)
         if cfg == "full_2":      # R = 0,2, integral, kv = 3/K, sin notch
             design.R = _np.array([[0.2]])
             k = tuple(design.lqr()[0])
-            return Gains(k=k, afilt=(), k2=())
+            return Gains(k=k, afilt=(), k2=(), brk_on=0)
         if cfg == "full_3":      # R = 1 + notch, sin ganancias de captura
-            return Gains(k2=())
-        return Gains()           # final
+            return Gains(k2=(), brk_on=0)
+        if cfg == "final":       # full_video_3: ganancias rígidas tras la captura, sin frenado
+            return Gains(brk_on=0)
+        return Gains()           # actual (con frenado)
     finally:
         design.Q, design.R, design.QI = q0, r0, qi0
 
@@ -661,4 +657,189 @@ def fig_cmp_catch():
 
 if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "cmp":
     for fn in [fig_cmp_swing, fig_cmp_full, fig_cmp_vib, fig_cmp_catch]:
+        fn()
+
+
+# ================================================================ rechazo de perturbaciones
+ST_COL = {10: C3, 12: C2, 9: C1}       # equilibrio, frenado, swing-up (códigos del log)
+
+
+def _shade_states(ax, t, st):
+    """Sombrea los tramos de frenado (naranja) y swing-up (azul) tras la primera captura."""
+    i = np.r_[0, np.where(np.diff(st) != 0)[0] + 1, len(st)]
+    first = np.argmax(st == 10)
+    for a, b in zip(i[:-1], i[1:]):
+        if a < first or st[a] == 10:
+            continue
+        ax.axvspan(t[a], t[b - 1], color=ST_COL.get(int(st[a]), CG), alpha=0.25, lw=0)
+
+
+def fig_push_gains():
+    """Empujón máximo que se aguanta sin caer, endureciendo el LQR (datos de tools/sim/dist_eval)."""
+    rows = [("actual\n$R=1$", 3.25, 3.00, 0.24), ("rígidas al\ndetectar el golpe", 3.25, 3.00, 5.46),
+            ("LQR\n$R=0,2$", 3.25, 3.25, 5.57), ("LQR\n$R=0,05$", 3.50, 3.25, 5.92), ("LQR\n$R=0,01$", 4.00, 2.50, 6.34)]
+    x = np.arange(len(rows))
+    fig, ax = plt.subplots(1, 2, figsize=(W1, 2.3), gridspec_kw=dict(width_ratios=[1.5, 1]))
+    ax[0].bar(x - 0.18, [r[1] for r in rows], 0.36, color=C1, label="empujón $+$")
+    ax[0].bar(x + 0.18, [r[2] for r in rows], 0.36, color=C4, label="empujón $-$")
+    ax[0].set_xticks(x); ax[0].set_xticklabels([r[0] for r in rows], fontsize=6.5)
+    ax[0].set_ylabel("$\\Delta\\omega$ máx. sin caer [rad/s]"); ax[0].set_ylim(0, 5)
+    ax[0].legend(fontsize=7, ncol=2, loc="upper left")
+    ax[1].bar(x, [r[3] for r in rows], 0.6, color=C2)
+    ax[1].set_xticks(x); ax[1].set_xticklabels(["actual", "rígidas", "$R=0,2$", "$R=0,05$", "$R=0,01$"], fontsize=6.5, rotation=30)
+    ax[1].set_ylabel("desv. de $a$, peor planta [m/s²]")
+    fig.tight_layout()
+    save(fig, "push_gains.pdf")
+
+
+def fig_push_sim():
+    """Empujón de 6 rad/s en simulación nominal, sin y con frenado."""
+    from ctrl import Gains
+    import sim
+    fig, ax = plt.subplots(3, 1, figsize=(W1, 4.2), sharex=True)
+    for brk, c, lab in ((0, CG, "sin frenado"), (1, C1, "con frenado")):
+        lg, _ = sim.run(11, gains=Gains(brk_on=brk), delay_ticks=1, noise_cnt=1, push=(8.0, 6.0, 0.03))
+        t = lg[:, 0] - 8.0
+        m = t > -0.3
+        ax[0].plot(t[m], np.degrees(lg[m, 3]), color=c, label=lab)
+        ax[1].plot(t[m], lg[m, 1] * 100, color=c)
+        ax[2].plot(t[m], lg[m, 5], color=c, lw=0.8)
+        if brk:
+            st = lg[:, 7].astype(int)
+            _shade_states(ax[0], t, np.where(st == 4, 12, np.where(st == 2, 10, 9)) * m + 10 * ~m)
+    for a_ in ax[1:2]:
+        a_.axhline(19, color=C2, ls=":", lw=0.8); a_.axhline(-19, color=C2, ls=":", lw=0.8)
+    ax[0].set_ylabel("$\\theta$ [°]"); ax[0].set_ylim(-200, 200); ax[0].legend(fontsize=7, loc="lower right")
+    ax[1].set_ylabel("$x$ [cm]"); ax[2].set_ylabel("$a$ pedida [m/s²]")
+    ax[2].set_xlabel("t desde el empujón [s]"); ax[2].set_xlim(-0.3, 3)
+    fig.tight_layout()
+    save(fig, "push_sim.pdf")
+
+
+def _push_row(args):
+    from ctrl import Gains, BALANCE, FAULT
+    import sim
+    brk, err, seed, dw = args
+    lg, _ = sim.run(17, gains=Gains(brk_on=brk), err=err, seed=seed, delay_ticks=1, noise_cnt=1, push=(8.0, dw, 0.03))
+    st = lg[:, 7]; a = lg[:, 0] >= 8.0
+    if np.any(st[a] == FAULT):
+        return 0                       # corte por posición
+    if np.all(st[a] == BALANCE):
+        return 2                       # lo aguanta sin caer
+    return 1 if st[-1] == BALANCE else 0   # cae y se recupera
+
+
+def fig_push_map():
+    """Resultado de empujones de 1 a 12 rad/s: planta nominal y 10 plantas perturbadas."""
+    from multiprocessing import Pool
+    from matplotlib.colors import ListedColormap
+    dws = np.arange(1.0, 12.01, 0.5)
+    rng = np.random.default_rng(11)
+    plants = [({}, 0)]
+    for k in range(10):
+        plants.append((dict(K=rng.uniform(0.85, 1.15), tau=rng.uniform(0.8, 1.25), u0=rng.uniform(0.6, 1.4), b=rng.uniform(0.9, 1.3),
+                            c=rng.uniform(0.5, 2), fc=rng.uniform(0.5, 2), fr=rng.uniform(0.85, 1.15), zr=rng.uniform(0.5, 1.5),
+                            us=rng.uniform(0.9, 1.2)), k))
+    cmap = ListedColormap([C2, "#9cc3e6", C3])
+    fig, ax = plt.subplots(1, 2, figsize=(W1, 2.6), sharey=True)
+    with Pool(12) as p:
+        for j, brk in enumerate((0, 1)):
+            r = p.map(_push_row, [(brk, e, sd, dw) for e, sd in plants for dw in dws])
+            M = np.array(r).reshape(len(plants), len(dws))
+            ax[j].pcolormesh(np.r_[dws - 0.25, dws[-1] + 0.25], np.arange(len(plants) + 1) - 0.5, M,
+                             cmap=cmap, vmin=0, vmax=2, edgecolors="white", linewidth=0.3)
+            ax[j].grid(False)
+            ax[j].set_title(("sin frenado" if not brk else "con frenado") + f": {np.sum(M == 0)} cortes de {M.size}")
+            ax[j].set_xlabel("empujón $\\Delta\\omega$ [rad/s]")
+            print(f"     brk={brk}: aguanta {np.sum(M == 2)}, recupera {np.sum(M == 1)}, corte {np.sum(M == 0)}")
+    ax[0].set_yticks(range(len(plants))); ax[0].set_yticklabels(["nominal"] + [f"P{k + 1}" for k in range(10)], fontsize=7)
+    ax[0].invert_yaxis()
+    from matplotlib.patches import Patch
+    fig.legend(handles=[Patch(color=C3, label="lo aguanta en equilibrio"), Patch(color="#9cc3e6", label="cae y lo vuelve a subir"),
+                        Patch(color=C2, label="corte por posición")], ncol=3, loc="lower center", bbox_to_anchor=(0.5, -0.06), fontsize=7)
+    fig.tight_layout()
+    save(fig, "push_map.pdf")
+
+
+def fig_push_hw():
+    """Prueba con empujones a mano en la maqueta (full_video_4)."""
+    t, x, phi, th, acc, u, st = load_run("logs/full_video_4.csv")
+    fig, ax = plt.subplots(3, 1, figsize=(W1, 4.6), sharex=True)
+    ax[0].plot(t, np.degrees(th), color=C1, lw=0.8)
+    ax[0].set_ylabel("$\\theta$ [°]"); ax[0].set_ylim(-200, 200)
+    ax[1].plot(t, x * 100, color=C3, lw=0.9)
+    for v in (-19, 19):
+        ax[1].axhline(v, color=C2, ls=":", lw=0.8)
+    ax[1].set_ylabel("$x$ [cm]")
+    ax[2].plot(t, acc, color=C4, lw=0.5)
+    ax[2].set_ylabel("$a$ pedida [m/s²]"); ax[2].set_xlabel("t [s]")
+    for a_ in ax:
+        _shade_states(a_, t, st)
+    from matplotlib.patches import Patch
+    ax[0].legend(handles=[Patch(color=C2, alpha=0.4, label="frenado"), Patch(color=C1, alpha=0.4, label="swing-up")],
+                 fontsize=7, ncol=2, loc="lower left")
+    fig.tight_layout()
+    save(fig, "push_hw.pdf")
+
+
+def push_events(fn="logs/full_video_4.csv"):
+    """Tabla de las caídas de una prueba: motivo, posición, velocidad y tiempo de recuperación."""
+    t, x, phi, th, acc, u, st = load_run(fn)
+    v = np.gradient(x, t)
+    i = np.where((st[1:] == 12) & (st[:-1] == 10))[0] + 1
+    ev = []
+    for k in i:
+        j = k + np.argmax(st[k:] == 10)
+        ev.append(dict(t=t[k], th=np.degrees(th[k]), x=x[k] * 100, v=v[k], dt=t[j] - t[k],
+                       xmax=np.abs(x[k:j + 300]).max() * 100, why="ángulo" if abs(th[k]) > math.radians(39) else "posición"))
+    return ev
+
+
+def fig_push_zoom():
+    """Una recuperación en detalle: maqueta frente a simulación, alineadas en la entrada al frenado."""
+    from ctrl import Gains
+    import sim
+    t, x, phi, th, acc, u, st = load_run("logs/full_video_4.csv")
+    ev = [e for e in push_events() if e["why"] == "ángulo"]
+    e = ev[1]
+    k0 = np.argmin(np.abs(t - e["t"]))
+    sgn = np.sign(e["th"])
+    lg, _ = sim.run(11, gains=Gains(), delay_ticks=1, noise_cnt=1, push=(8.0, 6.0 * sgn, 0.03))
+    s0 = np.argmax(lg[:, 7] == 4)
+    fig, ax = plt.subplots(3, 1, figsize=(W1, 4.0), sharex=True)
+    m = (t > t[k0] - 0.4) & (t < t[k0] + 1.4)
+    th_ = t[m] - t[k0]
+    ms = (lg[:, 0] > lg[s0, 0] - 0.4) & (lg[:, 0] < lg[s0, 0] + 1.4)
+    ts = lg[ms, 0] - lg[s0, 0]
+    ax[0].plot(th_, np.degrees(th[m]), color=C1, label="maqueta")
+    ax[0].plot(ts, np.degrees(lg[ms, 3]), color=C2, ls="--", label="simulación")
+    ax[1].plot(th_, (x[m] - x[k0]) * 100, color=C1)
+    ax[1].plot(ts, (lg[ms, 1] - lg[s0, 1]) * 100, color=C2, ls="--")
+    ax[2].plot(th_, acc[m], color=C1, lw=0.7)
+    ax[2].plot(ts, lg[ms, 5], color=C2, ls="--", lw=0.7)
+    stm = st[m]
+    _shade_states(ax[0], th_, np.where(np.arange(len(stm)) < 1, 10, stm))
+    ax[0].set_ylabel("$\\theta$ [°]"); ax[0].legend(fontsize=7, loc="lower right")
+    ax[1].set_ylabel("$x - x_{frenado}$ [cm]"); ax[2].set_ylabel("$a$ pedida [m/s²]")
+    ax[2].set_xlabel("t desde la entrada al frenado [s]")
+    fig.tight_layout()
+    save(fig, "push_zoom.pdf")
+    return e
+
+
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "push":
+    for fn in [fig_push_gains, fig_push_sim, fig_push_map, fig_push_hw, fig_push_zoom]:
+        fn()
+    for e in push_events():
+        print("    t {t:5.2f}  {why:<8} theta {th:6.1f}  x {x:6.1f} cm  v {v:5.2f} m/s  recup {dt:4.2f} s  x máx {xmax:5.1f}".format(**e))
+
+
+if __name__ == "__main__" and len(sys.argv) == 1:
+    print("figuras en", OUT)
+    for fn in [fig_homing, fig_travel, fig_id_cart, fig_id_pend, fig_swing, fig_sim, fig_full12, fig_sweep, fig_robust,
+               fig_notch, fig_full23_time, fig_catch, fig_stiction, fig_final, fig_evolution, fig_sched]:
+        fn()
+    for fn in [fig_cmp_swing, fig_cmp_full, fig_cmp_vib, fig_cmp_catch]:
+        fn()
+    for fn in [fig_push_gains, fig_push_sim, fig_push_map, fig_push_hw, fig_push_zoom]:
         fn()

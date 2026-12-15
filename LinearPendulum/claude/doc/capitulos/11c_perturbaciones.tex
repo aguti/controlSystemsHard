@@ -1,0 +1,211 @@
+\chapter{Rechazo de perturbaciones}
+\label{cap:perturbaciones}
+
+Con el controlador del \cref{cap:refinamiento}, el péndulo se mantiene en equilibrio indefinidamente y absorbe empujones moderados. Sin embargo, en la prueba \fich{full\_4} un empujón con el dedo de unos \SI{4,6}{\radian\per\second} llevó el carro hasta el corte de \SI{19}{\centi\metre} y el control se detuvo. En este capítulo se estudia ese límite y se añade una estrategia que convierte esos fallos en recuperaciones automáticas.
+
+\section{Cómo medir una perturbación}
+
+Para comparar estrategias hace falta una perturbación reproducible. Un empujón con el dedo es, en esencia, un \textbf{impulso sobre la varilla}: le cambia la velocidad angular en un instante muy corto. En el simulador se modela como un salto de velocidad angular $\Delta\omega$ repartido en \SI{30}{\milli\second}, aplicado con el péndulo en equilibrio:
+\begin{equation}
+  \ddot\varphi = \underbrace{-\omega_0^2\sin\varphi - c\,\dot\varphi - \dots}_{\text{modelo}} + \frac{\Delta\omega}{\SI{0,03}{\second}} \quad\text{durante } t\in[t_0,\,t_0+\SI{0,03}{\second}].
+\end{equation}
+
+La métrica principal es el \textbf{empujón máximo que se aguanta sin caer}. Cada simulación termina de una de tres formas:
+\begin{itemize}
+  \item el controlador \textbf{aguanta} el empujón en equilibrio;
+  \item la varilla \textbf{cae y vuelve a subir} sola;
+  \item el carro llega al \textbf{corte por posición} y el control se para, que es lo que hay que evitar.
+\end{itemize}
+Las herramientas están en \fich{tools/sim/push\_eval.py} y \fich{tools/sim/brake\_eval.py}.
+
+Con el controlador del \cref{cap:refinamiento}, el empujón máximo que se aguanta es de unos \SI{3}{\radian\per\second} en ambos sentidos. Con \SI{3,25}{\radian\per\second} el carro ya llega a \SI{18,7}{\centi\metre}, y un poco más allá se corta. Cuadra con lo observado en \fich{full\_4}.
+
+\section{Primer intento: endurecer el equilibrio}
+
+La idea intuitiva es que un LQR más agresivo devuelva antes la varilla a la vertical y, por tanto, use menos recorrido. Se probaron varias formas de endurecerlo:
+\begin{itemize}
+  \item volver a las ganancias rígidas $K_2$ de la captura cuando se detecta el golpe ($|\theta|>\ang{4}$ o $|\omega|>\SI{1,5}{\radian\per\second}$);
+  \item pasar a $K_2$ cuando el carro se aleja del centro;
+  \item usar siempre un LQR con menos peso en el esfuerzo: $R=0,2$, $0,05$ o $0,01$.
+\end{itemize}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/push_gains.pdf}
+  \caption{Izquierda: empujón máximo que se aguanta sin caer, en cada sentido, con distintas formas de endurecer el equilibrio. Derecha: desviación típica de la aceleración pedida en régimen, en la peor planta de la malla de resonancia del \cref{cap:resonancia}.}
+  \label{fig:pushgains}
+\end{figure}
+
+El resultado es negativo (\cref{fig:pushgains}). Ninguna variante pasa de unos \SI{3}{\radian\per\second} de forma simétrica. La más agresiva ($R=0,01$) gana medio radián por segundo en un sentido y lo pierde en el otro. Además, todas vuelven a despertar la resonancia de \SI{14,5}{\hertz}: en la peor planta de la malla, la vibración se multiplica por más de 20.
+
+\begin{leccion}[: el límite es el carril, no las ganancias]
+Para devolver a la vertical una varilla que gira a $\Delta\omega$, el carro tiene que acelerar bajo ella y luego frenar. El recorrido necesario crece con el empujón, y la aceleración está limitada por el motor ($|a|\le\SI{10}{\metre\per\second\squared}$) y por la resonancia. Con \SI{19}{\centi\metre} de carril a cada lado, unos \SI{3}{\radian\per\second} es prácticamente lo máximo que se puede recuperar \emph{sin dejar caer la varilla}. Endurecer el control solo cambia cómo se gasta ese recorrido.
+\end{leccion}
+
+\section{La estrategia: renunciar a tiempo}
+
+Si el empujón es demasiado grande para mantener el equilibrio, lo que hay que evitar es el corte por posición, no la caída. El controlador ya sabe subir la varilla en \SI{1,6}{\second} desde abajo, y una varilla que acaba de caer de arriba tiene casi toda la energía necesaria para volver. Por eso, en lugar de insistir hasta el final del carril, el controlador:
+\begin{enumerate}
+  \item \textbf{detecta} que no podrá parar el carro a tiempo;
+  \item \textbf{frena} el carro con la máxima aceleración y deja caer la varilla;
+  \item con el carro parado, \textbf{vuelve al swing-up}, que recaptura la varilla.
+\end{enumerate}
+
+\subsection{Cuándo renunciar: el punto de parada previsto}
+
+La decisión no puede basarse solo en la posición del carro: un carro a \SI{12}{\centi\metre} que se mueve a \SI{0,8}{\metre\per\second} hacia el extremo está mucho más en peligro que uno a \SI{16}{\centi\metre} casi parado. Lo que importa es dónde se pararía el carro si empezara a frenar ahora. Con una deceleración constante $a_{stop}$:
+\begin{equation}
+  x_{pred} = \hat x + \frac{\hat v\,|\hat v|}{2\,a_{stop}}.
+  \label{eq:xpred}
+\end{equation}
+El término $\hat v|\hat v|$ conserva el signo de la velocidad: si el carro vuelve hacia el centro, $x_{pred}$ es menor que $\hat x$.
+
+\begin{decision}[: parámetros del frenado]
+\begin{itemize}
+  \item \textbf{$a_{stop}=\SI{6}{\metre\per\second\squared}$} para la previsión, aunque luego se frena pidiendo \SI{10}{\metre\per\second\squared}. Es un margen deliberado: el lazo interno tarda unos milisegundos en alcanzar la aceleración, y el rozamiento y la saturación del duty varían.
+  \item \textbf{Se renuncia si $|x_{pred}|>\SI{18}{\centi\metre}$} o si $|\theta|>\ang{40}$, el umbral de pérdida que ya existía. Así queda \SI{1}{\centi\metre} de margen hasta el corte de seguridad de \SI{19}{\centi\metre}, que se mantiene.
+  \item \textbf{Frenado}: $a=-k_{brk}\,\hat v$ con $k_{brk}=\SI{30}{\per\second}$, saturado a \SI{10}{\metre\per\second\squared}. Es un control proporcional de velocidad, rápido y sin sobreoscilación. Termina cuando $|\hat v|<\SI{0,05}{\metre\per\second}$.
+  \item \textbf{Solo se captura si hay sitio}: el swing-up solo entrega el control al LQR si $|x_{pred}|<\SI{14}{\centi\metre}$. Se explica en el siguiente apartado.
+\end{itemize}
+\end{decision}
+
+\begin{figure}[ht]
+  \centering
+  \begin{tikzpicture}[>=Stealth,font=\small,node distance=2.4cm,
+    est/.style={draw=azul,fill=azul!8,rounded corners=4pt,minimum width=2.4cm,minimum height=0.9cm,align=center}]
+    \node[est] (s) {SWING\\(energía)};
+    \node[est,right=4.2cm of s,fill=verde!10,draw=verde] (b) {BALANCE\\(LQR)};
+    \node[est,below=1.9cm of $(s)!0.5!(b)$,fill=naranja!10,draw=naranja] (k) {BRAKE\\$a=-k_{brk}\hat v$};
+    \draw[->] ([yshift=0.15cm]s.east) -- node[above,font=\scriptsize,align=center]{$|\theta|<\ang{20}$, $|\omega|<\SI{4}{\radian\per\second}$\\y $|x_{pred}|<\SI{14}{\centi\metre}$} ([yshift=0.15cm]b.west);
+    \draw[->] (b.south) |- node[pos=0.25,right,font=\scriptsize,align=left]{$|x_{pred}|>\SI{18}{\centi\metre}$\\o $|\theta|>\ang{40}$} (k.east);
+    \draw[->] (k.west) -| node[pos=0.75,left,font=\scriptsize]{$|\hat v|<\SI{0,05}{\metre\per\second}$} (s.south);
+  \end{tikzpicture}
+  \caption{Máquina de estados con el frenado. El estado de fallo por $|\hat x|>\SI{19}{\centi\metre}$ (\cref{fig:fsm}) sigue existiendo, pero en la práctica ya no se alcanza.}
+  \label{fig:fsmbrake}
+\end{figure}
+
+\subsection{Un error de la primera versión}
+
+La primera versión no tenía la condición de captura sobre $x_{pred}$. En la simulación con plantas perturbadas, 3 de 276 empujones seguían acabando en corte, y en los registros se veía por qué: el carro quedaba parado a \SI{18}{\centi\metre}, la varilla subía, el swing-up la capturaba, y el LQR, en su primer movimiento para recentrar, empujaba el carro hacia fuera. Eso disparaba otra vez el frenado. Esta conmutación entre estados se repetía cada pocos milisegundos mientras el carro avanzaba \SI{1}{\milli\metre} cada vez, hasta llegar al corte.
+
+\begin{leccion}[: las histéresis también entre estados]
+Igual que la captura (\ang{20}) y la pérdida (\ang{40}) tienen histéresis en el ángulo, la entrada y la salida del frenado necesitan histéresis en la posición: se renuncia con \SI{18}{\centi\metre} y solo se vuelve a capturar con \SI{14}{\centi\metre}. Fuera de esa ventana, el swing-up sigue actuando: su término de centrado (\cref{cap:swingup}) lleva el carro hacia dentro mientras la varilla da otra vuelta.
+\end{leccion}
+
+\section{Resultados en simulación}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/push_sim.pdf}
+  \caption{Empujón de \SI{6}{\radian\per\second} en la planta nominal, sin y con frenado. Sombreado naranja: frenado. Sombreado azul: swing-up. Las líneas punteadas son el corte de $\pm\SI{19}{\centi\metre}$.}
+  \label{fig:pushsim}
+\end{figure}
+
+La \cref{fig:pushsim} muestra un empujón de \SI{6}{\radian\per\second}. Sin frenado, la varilla cae, el swing-up empieza a actuar con el carro lanzado hacia el extremo, y este llega justo al corte de \SI{19}{\centi\metre}. Con frenado, la secuencia es:
+\begin{enumerate}
+  \item A \SI{0,18}{\second} del empujón la varilla pasa de \ang{40} y empieza el frenado: el carro se para a \SI{10}{\centi\metre}, lejos del extremo.
+  \item En \SI{0,1}{\second} el carro está parado y el swing-up toma el control. La varilla sigue cayendo, \emph{pasa por abajo} y, como apenas ha perdido energía, sube por el otro lado.
+  \item A los \SI{0,4}{\second} de entrar en el frenado se recaptura. El LQR devuelve el carro al centro en un segundo más.
+\end{enumerate}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/push_map.pdf}
+  \caption{Resultado de empujones de 1 a \SI{12}{\radian\per\second} en la planta nominal y en 10 plantas con los parámetros perturbados (ganancia y constante de tiempo del carro, rozamientos, $b$, resonancia\dots).}
+  \label{fig:pushmap}
+\end{figure}
+
+La \cref{fig:pushmap} generaliza el resultado a 253 empujones:
+\begin{itemize}
+  \item \textbf{Sin frenado}, entre unos 3 y \SI{6}{\radian\per\second} el carro siempre llega al corte: el empujón es demasiado grande para aguantarlo, pero no lo bastante para que la varilla caiga antes de que el carro se lance. Con empujones aún mayores la varilla cae enseguida y el swing-up a veces la recupera. En total, 81 cortes.
+  \item \textbf{Con frenado}, 0 cortes. Los empujones pequeños se siguen aguantando en equilibrio, igual que antes, y todos los demás terminan con la varilla de nuevo arriba.
+\end{itemize}
+
+El frenado no empeora nada del comportamiento anterior (\cref{tab:pushmc}). Además, corrige los pocos casos del Monte Carlo de arranque y de la malla de resonancia que antes terminaban en corte: plantas en las que la excursión tras la primera captura era demasiado grande.
+
+\begin{table}[ht]
+  \centering\small
+  \begin{tabular}{@{}lcc@{}}
+    \toprule
+    \textbf{Prueba en simulación} & \textbf{Sin frenado} & \textbf{Con frenado} \\
+    \midrule
+    Empujones de 1 a \SI{12}{\radian\per\second} (253 casos) & 81 cortes & 0 cortes \\
+    Arranque, Monte Carlo de 200 plantas: en equilibrio al final & 194/200 & 200/200 \\
+    Malla de resonancia (27 plantas): en equilibrio & 24/27 & 27/27 \\
+    Malla de resonancia: desviación de $a$ en la peor planta & \SI{0,24}{\metre\per\second\squared} & \SI{0,24}{\metre\per\second\squared} \\
+    Posición máxima del carro en el Monte Carlo & \SI{25,2}{\centi\metre} (corte) & \SI{17,1}{\centi\metre} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Efecto del frenado en las pruebas de robustez del simulador (\fich{tools/sim/brake\_tune.py}).}
+  \label{tab:pushmc}
+\end{table}
+
+\section{Implementación}
+
+El frenado es un estado más de la máquina de estados, \cmd{PS\_BRAKE}, que se añadió primero al controlador de referencia en Python (\fich{ctrl.py}) y después al firmware (\fich{pendulum.c}). La verificación C/Python del \cref{sec:simulador} se amplió con un empujón de \SI{6}{\radian\per\second}: ambas implementaciones recorren la misma secuencia de estados (equilibrio, frenado, swing-up y equilibrio) con 2--3 ms de diferencia, que vienen de la aritmética de simple precisión del microcontrolador.
+
+Todos los parámetros se pueden cambiar en caliente con \cmd{pset} (\cref{app:referencia}): \texttt{brk} (0/1), \texttt{xstop}, \texttt{astop}, \texttt{abrk}, \texttt{kbrk}, \texttt{vbrk} y \texttt{xcatch}. Con \cmd{pset brk 0} se vuelve exactamente al comportamiento anterior. En los mensajes \texttt{Q} el nuevo estado aparece como \texttt{FRENADO}, y en el log como el estado 12.
+
+\section{Resultados en la maqueta}
+
+Se hicieron dos pruebas de unos \SI{60}{\second} con empujones a mano de intensidad creciente: \fich{full\_6} y \fich{full\_video\_4}, esta última grabada en vídeo. La \cref{fig:pushhw} muestra la segunda.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/push_hw.pdf}
+  \caption{Prueba \fich{full\_video\_4}: empujones con el dedo sobre la varilla. Cada franja naranja es un frenado y cada franja azul, el swing-up que le sigue. Las líneas punteadas son el corte de $\pm\SI{19}{\centi\metre}$.}
+  \label{fig:pushhw}
+\end{figure}
+
+\begin{table}[ht]
+  \centering\footnotesize\setlength{\tabcolsep}{5pt}
+  \begin{tabular}{@{}rlrrrrr@{}}
+    \toprule
+    \textbf{t [s]} & \textbf{Motivo} & \textbf{$\theta$} & \textbf{$x$ [cm]} & \textbf{$v$ [m/s]} & \textbf{Recuperación [s]} & \textbf{$|x|$ máx. [cm]} \\
+    \midrule
+     4,79 & posición & $-\ang{11,7}$ & $-11,9$ & $-0,76$ & 0,47 & 15,9 \\
+    11,79 & posición & $-\ang{28,0}$ & $-12,0$ & $-0,73$ & 0,42 & 15,9 \\
+    22,94 & ángulo   &  $\ang{40,4}$ &   $3,6$ &  $0,60$ & 0,39 &  6,2 \\
+    25,56 & ángulo   & $-\ang{40,8}$ &  $-7,6$ & $-0,73$ & 0,39 & 11,5 \\
+    32,27 & posición & $-\ang{19,2}$ & $-12,0$ & $-0,76$ & 0,44 & 16,0 \\
+    34,82 & posición &  $-\ang{8,1}$ &  $18,0$ &  $0,08$ & 0,30 & 18,2 \\
+    37,27 & ángulo   & $-\ang{40,8}$ &  $-9,4$ & $-0,73$ & 0,39 & 13,3 \\
+    40,56 & posición &  $\ang{20,6}$ &  $12,7$ &  $0,71$ & 0,44 & 16,2 \\
+    43,68 & posición & $-\ang{37,6}$ & $-11,8$ & $-0,76$ & 0,41 & 15,9 \\
+    47,41 & ángulo   & $-\ang{40,3}$ &  $-7,6$ & $-0,68$ & 0,39 & 11,0 \\
+    51,77 & ángulo   &  $\ang{40,5}$ &  $10,6$ &  $0,71$ & 0,40 & 14,1 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Las 11 caídas de \fich{full\_video\_4}: instante, motivo de la entrada en el frenado (punto de parada previsto o ángulo), estado en ese instante, tiempo hasta volver a estar en equilibrio y posición máxima del carro durante la recuperación. Generada con \fich{push\_events()} de \fich{doc/figs/make\_figs.py}.}
+  \label{tab:pushhw}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{11 caídas y 11 recuperaciones}, sin ningún fallo. En \fich{full\_6}, otras 11 recuperaciones completas, con una duodécima caída justo al terminar la grabación. Antes del frenado, un solo empujón de este tamaño terminaba la prueba.
+  \item \textbf{Tiempo de recuperación de \SI{0,4}{\second}}, muy repetible (de 0,30 a \SI{0,47}{\second}): unos \SI{0,1}{\second} de frenado y \SI{0,3}{\second} de swing-up.
+  \item \textbf{El carro llega como mucho a \SI{18,2}{\centi\metre}}: nunca toca el corte.
+  \item \textbf{Los dos motivos de entrada aparecen} (\cref{tab:pushhw}). Cinco veces la varilla pasó de \ang{40}. Las otras seis veces el que disparó el frenado fue el punto de parada previsto: el carro iba a unos \SI{0,75}{\metre\per\second} hacia el extremo con la varilla todavía a menos de \ang{40}, así que el frenado se anticipó.
+  \item El caso de \SI{34,82}{\second} es distinto: tras una recaptura cerca del extremo, el carro derivó despacio ($v=\SI{0,08}{\metre\per\second}$) hasta \SI{18}{\centi\metre}. El frenado se disparó, la varilla, que estaba casi vertical, cayó y se recapturó en \SI{0,3}{\second}.
+  \item Los empujones pequeños, como los de los primeros \SI{22}{\second} de \fich{full\_6}, se siguen absorbiendo en equilibrio sin cambiar de estado.
+\end{itemize}
+
+\subsection{Una recuperación en detalle: maqueta frente a simulación}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/push_zoom.pdf}
+  \caption{La recuperación de \SI{25,56}{\second} de \fich{full\_video\_4} junto a la simulación de un empujón de \SI{6}{\radian\per\second} en la planta nominal. Ambas están alineadas en el instante de entrada al frenado, y la posición se mide desde ese instante.}
+  \label{fig:pushzoom}
+\end{figure}
+
+La \cref{fig:pushzoom} superpone una recuperación de la maqueta con la simulación, alineadas en el instante en que empieza el frenado. Lo anterior a ese instante no es comparable: un dedo no es un impulso de \SI{30}{\milli\second}, y en la maqueta el carro venía de más lejos. Desde ese instante, en cambio, la coincidencia es muy buena:
+\begin{itemize}
+  \item el frenado dura lo mismo y para el carro en el mismo recorrido, unos \SI{3,5}{\centi\metre};
+  \item la varilla cae, pasa por abajo y sube por el otro lado con la misma forma, y la recaptura llega en el mismo instante;
+  \item la aceleración pedida durante el swing-up tiene los mismos escalones.
+\end{itemize}
+La única diferencia está en el recentrado lento del carro después de la recaptura, que en la maqueta depende otra vez del rozamiento del carril (\cref{cap:validacion}).
+
+\begin{practica}[: qué queda]
+Tras cada recaptura aparece durante medio segundo una vibración en la aceleración pedida (\cref{fig:pushhw}). Viene de las ganancias rígidas que se aplican tras la captura (\cref{cap:refinamiento}), que en estas recapturas tienen que trabajar con el carro lejos del centro. Se extingue sola y no afecta a la recuperación, pero suavizarla es el siguiente paso natural.
+\end{practica}
