@@ -42,37 +42,37 @@ static void gpio_init(void)
     __HAL_RCC_GPIOB_CLK_ENABLE();
     __HAL_RCC_GPIOC_CLK_ENABLE();
 
-    /* Puente B deshabilitado permanentemente (sus entradas son las líneas del encoder del motor) */
+    /* Bridge B permanently disabled (its inputs are the motor encoder lines) */
     HAL_GPIO_WritePin(ENB_PORT, ENB_PIN, GPIO_PIN_RESET);
     g.Pin = ENB_PIN; g.Mode = GPIO_MODE_OUTPUT_PP; g.Pull = GPIO_NOPULL; g.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(ENB_PORT, &g);
 
-    /* EN/OCD A: push-pull (con open-drain + pull-up interno el nivel no basta), empieza deshabilitado */
+    /* EN/OCD A: push-pull (open-drain + internal pull-up does not reach the level), starts disabled */
     HAL_GPIO_WritePin(ENA_PORT, ENA_PIN, GPIO_PIN_RESET);
     g.Pin = ENA_PIN; g.Mode = GPIO_MODE_OUTPUT_PP; g.Pull = GPIO_NOPULL;
     HAL_GPIO_Init(ENA_PORT, &g);
 
-    /* LED usuario */
+    /* user LED */
     g.Pin = LED_PIN; g.Mode = GPIO_MODE_OUTPUT_PP; g.Pull = GPIO_NOPULL;
     HAL_GPIO_Init(LED_PORT, &g);
 
-    /* PWM puente A: PB4/PB5 -> TIM3 CH1/CH2 */
+    /* bridge A PWM: PB4/PB5 -> TIM3 CH1/CH2 */
     g.Pin = GPIO_PIN_4 | GPIO_PIN_5; g.Mode = GPIO_MODE_AF_PP; g.Pull = GPIO_PULLDOWN;
     g.Speed = GPIO_SPEED_FREQ_HIGH; g.Alternate = GPIO_AF2_TIM3;
     HAL_GPIO_Init(GPIOB, &g);
 
-    /* Encoder: PA0/PA1 -> TIM2 CH1/CH2 */
+    /* motor encoder: PA0/PA1 -> TIM2 CH1/CH2 */
     g.Pin = GPIO_PIN_0 | GPIO_PIN_1; g.Mode = GPIO_MODE_AF_PP; g.Pull = GPIO_PULLUP;
     g.Speed = GPIO_SPEED_FREQ_LOW; g.Alternate = GPIO_AF1_TIM2;
     HAL_GPIO_Init(GPIOA, &g);
 
-    /* Encoder péndulo: PA8/PA9 -> TIM1 CH1/CH2 */
+    /* pendulum encoder: PA8/PA9 -> TIM1 CH1/CH2 */
     g.Pin = GPIO_PIN_8 | GPIO_PIN_9; g.Mode = GPIO_MODE_AF_PP; g.Pull = GPIO_PULLUP;
     g.Speed = GPIO_SPEED_FREQ_LOW; g.Alternate = GPIO_AF1_TIM1;
     HAL_GPIO_Init(GPIOA, &g);
 
-    /* Finales de carrera: PA6/PA7, NC a GND con pull-up -> 1 = pulsado (o cable suelto).
-     * EXTI en flanco de subida para frenar sin esperar al tick. */
+    /* Limit switches: PA6/PA7, NC to GND with pull-up -> 1 = pressed (or loose wire).
+     * EXTI on the rising edge to brake without waiting for the tick. */
     g.Pin = LIM1_PIN | LIM2_PIN; g.Mode = GPIO_MODE_IT_RISING; g.Pull = GPIO_PULLUP;
     g.Speed = GPIO_SPEED_FREQ_LOW; g.Alternate = 0;
     HAL_GPIO_Init(LIM_PORT, &g);

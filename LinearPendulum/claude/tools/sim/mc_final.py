@@ -16,4 +16,4 @@ def one(args):
 with Pool(11) as p:
     for d in (1, 5, 9, 14):
         r=p.map(one, [(d,i) for i in range(100)]); ok=[x for x in r if x[0]]
-        print(f"retardo {d:2d} ms: {len(ok)}/100 | captura mediana {np.median([x[1] for x in ok]):.2f} s | xmax peor {max(x[2] for x in ok)*100:.1f} cm | a p-p mediana {np.median([x[3] for x in ok]):.1f} m/s² | |x medio| a los 15-20 s: mediana {np.median([x[4] for x in ok]):.1f} mm, peor {max(x[4] for x in ok):.1f} mm", flush=True)
+        print(f"delay {d:2d} ms: {len(ok)}/100 | catch median {np.median([x[1] for x in ok]):.2f} s | worst xmax {max(x[2] for x in ok)*100:.1f} cm | a p-p median {np.median([x[3] for x in ok]):.1f} m/s² | |mean x| at 15-20 s: median {np.median([x[4] for x in ok]):.1f} mm, worst {max(x[4] for x in ok):.1f} mm", flush=True)

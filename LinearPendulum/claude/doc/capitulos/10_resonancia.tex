@@ -135,14 +135,14 @@ Con el control anterior, \textbf{la mitad de las plantas plausibles vibraban}: l
 El notch se implementa como un \textbf{biquad} en forma directa II transpuesta. Los coeficientes se calculan con \texttt{scipy.signal.iirnotch(12, 0.7, fs=1000)} y \fich{gen\_header.py} los vuelca a \fich{pend\_gains.h}:
 
 \begin{lstlisting}
-static float notch_step(float x)          /* forma directa II transpuesta */
+static float notch_step(float x)          /* transposed direct form II */
 {
     float y = PG_NB0 * x + nz0;
     nz0 = PG_NB1 * x - PG_NA1 * y + nz1;
     nz1 = PG_NB2 * x - PG_NA2 * y;
     return y;
 }
-static void notch_reset(float y)          /* régimen permanente con entrada constante y */
+static void notch_reset(float y)          /* steady state for a constant input y */
 {
     nz1 = PG_NB2 * y - PG_NA2 * y;
     nz0 = PG_NB1 * y - PG_NA1 * y + nz1;

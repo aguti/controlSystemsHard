@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Empujones crecientes: ¿se mantiene, se recupera (cae y vuelve a subir) o falla?"""
+"""Increasing pushes: is the rod held, recovered (falls and is swung up again) or does it fail?"""
 import math, sys
 import numpy as np
 from functools import partial
@@ -26,14 +26,14 @@ def table(kw, pool, err=None, seed=0, verbose=True):
         r = pool.map(one, [(kw, dw, sgn, err or {}, seed) for dw in DWS])
         out[sgn] = r
         if verbose:
-            print(f"   signo {sgn:+d}: " + " ".join(f"{dw:g}:{c}" for dw, (c, xm, tr) in zip(DWS, r)))
+            print(f"   sign {sgn:+d}: " + " ".join(f"{dw:g}:{c}" for dw, (c, xm, tr) in zip(DWS, r)))
     return out
 if __name__ == "__main__":
     with Pool(12) as p:
-        for kw in ({}, dict(brk_on=1)):
-            print(kw or "sin frenado (actual)")
+        for kw in (dict(brk_on=0), dict(brk_on=1)):
+            print(kw or "default gains")
             r = table(kw, p)
             for sgn in (1, -1):
                 rr = [(dw, x) for dw, x in zip(DWS, r[sgn]) if x[0] == 'R']
-                if rr: print(f"   signo {sgn:+d} recuperaciones: x máx {max(x[1] for _, x in rr):.1f} cm, tiempo hasta volver a equilibrar {np.median([x[2] for _, x in rr]):.1f} s (mediana)")
-    print("M = se mantiene, R = cae y se recupera solo, F = fallo (corte por x), N = no vuelve a equilibrar")
+                if rr: print(f"   sign {sgn:+d} recoveries: max x {max(x[1] for _, x in rr):.1f} cm, time back to balance {np.median([x[2] for _, x in rr]):.1f} s (median)")
+    print("M = held, R = falls and recovers by itself, F = fault (x cut-off), N = never balances again")

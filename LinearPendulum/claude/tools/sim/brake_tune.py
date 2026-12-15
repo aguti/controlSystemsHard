@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validación del frenado + re-swing: Monte Carlo de arranque (200 plantas) y malla de resonancia (27)."""
+"""Validation of brake + re-swing: start-up Monte Carlo (200 plants) and resonance grid (27)."""
 import math
 import numpy as np
 from multiprocessing import Pool
@@ -25,8 +25,8 @@ def grid_one(args):
 
 if __name__ == "__main__":
     with Pool(12) as p:
-        for name, kw in (("sin frenado", dict(brk_on=0)), ("con frenado", dict(brk_on=1))):
+        for name, kw in (("no brake", dict(brk_on=0)), ("brake", dict(brk_on=1))):
             r = p.map(mc_one, [(kw, i) for i in range(200)])
             g = p.map(grid_one, [(kw, e) for e in GRID])
-            print(f"{name}: MC 200 equilibrio al final {sum(x[0] for x in r)}/200, con frenado {sum(x[1] for x in r)}, "
-                  f"x máx {max(x[2] for x in r):.1f} cm | malla {sum(x[0] for x in g)}/27, a std peor {np.nanmax([x[1] for x in g if x[0]]):.2f}", flush=True)
+            print(f"{name}: MC 200 balancing at the end {sum(x[0] for x in r)}/200, braked {sum(x[1] for x in r)}, "
+                  f"max x {max(x[2] for x in r):.1f} cm | grid {sum(x[0] for x in g)}/27, worst a std {np.nanmax([x[1] for x in g if x[0]]):.2f}", flush=True)

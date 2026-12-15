@@ -1,4 +1,4 @@
-# Firmware péndulo invertido lineal — NUCLEO-F446RE + X-NUCLEO-IHM04A1
+# Linear inverted pendulum firmware — NUCLEO-F446RE + X-NUCLEO-IHM04A1
 TARGET  = pendulum
 BUILD   = build
 PREFIX  = arm-none-eabi-

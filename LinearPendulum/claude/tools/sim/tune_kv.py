@@ -18,4 +18,4 @@ def mc(kvk, N=60):
     return kvk, ok, N, np.mean(xs), np.mean(ths), fails, sn
 with Pool(6) as p:
     for kvk, ok, N, xr, thr, fails, sn in p.imap(mc, [1, 2, 4, 6, 10, 15]):
-        print(f"kv*K={kvk:>3}: {ok}/{N}  x_rms={xr:.1f} mm  th_rms={thr:.2f} deg  fallos={fails}  | nominal catch={sn['t_catch']} x_rms={sn['x_rms_end'] and round(sn['x_rms_end'],1)} th_rms={sn['th_rms_end'] and round(sn['th_rms_end'],2)}", flush=True)
+        print(f"kv*K={kvk:>3}: {ok}/{N}  x_rms={xr:.1f} mm  th_rms={thr:.2f} deg  failures={fails}  | nominal catch={sn['t_catch']} x_rms={sn['x_rms_end'] and round(sn['x_rms_end'],1)} th_rms={sn['th_rms_end'] and round(sn['th_rms_end'],2)}", flush=True)

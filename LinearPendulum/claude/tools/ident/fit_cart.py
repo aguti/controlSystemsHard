@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ajusta v' = (K*(u - u0*sign(v)) - v)/tau a los escalones en lazo abierto (logs/id_cart_*.csv)."""
+"""Fits v' = (K*(u - u0*sign(v)) - v)/tau to the open-loop steps (logs/id_cart_*.csv)."""
 import csv, glob
 import numpy as np
 from scipy.optimize import least_squares
@@ -38,4 +38,4 @@ def res(params):
 r = least_squares(res, [8000, 0.05, 0.05], bounds=([1000, 0.005, 0], [30000, 0.5, 0.3]))
 K, tau, u0 = r.x
 rms = np.sqrt(np.mean(r.fun ** 2))
-print(f"K = {K:.0f} cuentas/s por unidad de duty, tau = {tau*1000:.1f} ms, u0 (rozamiento seco) = {u0:.3f}, RMS = {rms:.1f} cuentas")
+print(f"K = {K:.0f} counts/s per unit duty, tau = {tau*1000:.1f} ms, u0 (dry friction) = {u0:.3f}, RMS = {rms:.1f} counts")

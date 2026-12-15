@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Respuesta en frecuencia aceleración del carro -> ángulo del péndulo (colgando), por senos escalonados.
+"""Frequency response cart acceleration -> pendulum angle (hanging), by stepped sines.
 
-Requiere el carro centrado (x = 0, p. ej. tras 'home'). Para cada frecuencia manda 'sine A f', registra
-y calcula por lock-in la amplitud y fase del ángulo y de la aceleración real del carro respecto a la pedida.
+Requires the cart centered (x = 0, e.g. after 'home'). For each frequency it sends 'sine A f', records,
+and computes by lock-in the amplitude and phase of the angle and of the actual cart acceleration
+relative to the requested one.
 
-  sweep.py -o logs/sweep_1.csv            # mide y guarda la tabla
-  sweep.py --plot logs/sweep_1.csv        # sólo dibuja
+  sweep.py -o logs/sweep_1.csv            # measure and save the table
+  sweep.py --plot logs/sweep_1.csv        # plot only
 """
 import argparse
 import csv
@@ -42,10 +43,10 @@ def measure(s, f, dur_ms):
             if len(p) == 8:
                 rows.append([int(v) for v in p[1:]])
         elif l.startswith(("S,", "X,")):
-            print("  aviso:", l)
+            print("  warning:", l)
     r = np.array(rows, float)
     t = r[:, 0] / 1000
-    m = (t > 1.0) & (t < dur_ms / 1000 - 0.3)          # régimen permanente
+    m = (t > 1.0) & (t < dur_ms / 1000 - 0.3)          # steady state
     a_cmd = r[:, 3] / 1000
     x = r[:, 1] / CNT_PER_M
     phi = r[:, 2] * RAD_PER_CNT
@@ -60,7 +61,7 @@ def measure(s, f, dur_ms):
 
 def model_hanging(f):
     s = 2j * np.pi * f
-    return -B / (s * s + C * s + W0 * W0)          # phi / a  (rad por m/s^2)
+    return -B / (s * s + C * s + W0 * W0)          # phi / a  (rad per m/s^2)
 
 
 def plot(fn):
@@ -74,20 +75,20 @@ def plot(fn):
     fm = np.linspace(1.5, 32, 400)
     Gm = model_hanging(fm)
     fig, ax = plt.subplots(3, 1, figsize=(9, 10), sharex=True)
-    ax[0].semilogy(fm, np.abs(Gm), "k--", label="modelo rígido")
-    ax[0].semilogy(f, np.abs(G), "o-", label="medido")
+    ax[0].semilogy(fm, np.abs(Gm), "k--", label="rigid model")
+    ax[0].semilogy(f, np.abs(G), "o-", label="measured")
     ax[0].set_ylabel("|phi / a_real| [rad/(m/s²)]"); ax[0].legend()
     ax[1].plot(fm, np.degrees(np.angle(Gm)), "k--")
-    ax[1].plot(f, np.degrees(np.angle(G)), "o-"); ax[1].set_ylabel("fase phi/a_real [deg]")
-    ax[2].plot(f, np.abs(H), "o-", label="|a_real/a_pedida|")
-    ax[2].plot(f, np.degrees(np.angle(H)) / 100, "s-", label="fase/100 [deg]")
-    ax[2].set_ylabel("lazo interno"); ax[2].legend(); ax[2].set_xlabel("f [Hz]")
+    ax[1].plot(f, np.degrees(np.angle(G)), "o-"); ax[1].set_ylabel("phase phi/a_real [deg]")
+    ax[2].plot(f, np.abs(H), "o-", label="|a_real/a_cmd|")
+    ax[2].plot(f, np.degrees(np.angle(H)) / 100, "s-", label="phase/100 [deg]")
+    ax[2].set_ylabel("inner loop"); ax[2].legend(); ax[2].set_xlabel("f [Hz]")
     for a in ax:
         a.grid(alpha=0.3)
     fig.tight_layout()
     out = fn.replace(".csv", ".png")
     fig.savefig(out, dpi=100)
-    print("figura:", out)
+    print("figure:", out)
 
 
 def main():
@@ -103,7 +104,7 @@ def main():
     s = open_port(a.port, 460800)
     send(s, "pset runlog 2")
     out = []
-    print(f"{'f':>5} {'A':>5} | {'|a_r/a_c|':>9} {'fase':>7} | {'|phi/a_r|':>9} {'fase':>7} {'modelo':>9} {'fase':>7} | {'amp phi':>8}")
+    print(f"{'f':>5} {'A':>5} | {'|a_r/a_c|':>9} {'phase':>7} | {'|phi/a_r|':>9} {'phase':>7} {'model':>9} {'phase':>7} | {'amp phi':>8}")
     for f in FREQS:
         A, H, Gc, amp, _ = measure(s, f, a.dur)
         G = Gc / H                       # phi / a_real
@@ -116,7 +117,7 @@ def main():
         w = csv.writer(fh)
         w.writerow(["f", "A", "H_re", "H_im", "G_re", "G_im"])
         w.writerows(out)
-    print("tabla:", a.out)
+    print("table:", a.out)
     plot(a.out)
 
 

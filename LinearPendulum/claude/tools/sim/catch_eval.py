@@ -16,4 +16,4 @@ with Pool(12) as p:
     for thc,wc in [(20,4),(15,4),(12,3),(10,2.5),(8,2)]:
         r=p.map(one,[(thc,wc,i) for i in range(100)]); ok=[x for x in r if x]
         tc=np.array([x[0] for x in ok]); xm=np.array([x[1] for x in ok])
-        print(f"captura {thc:2d}° / {wc} rad/s: éxito {len(ok)}/100 | t captura mediana {np.median(tc):.2f} s, p90 {np.percentile(tc,90):.2f} | x max tras captura: mediana {np.median(xm):.1f}, p90 {np.percentile(xm,90):.1f}, peor {xm.max():.1f} cm",flush=True)
+        print(f"catch {thc:2d}° / {wc} rad/s: success {len(ok)}/100 | catch time median {np.median(tc):.2f} s, p90 {np.percentile(tc,90):.2f} | max x after catch: median {np.median(xm):.1f}, p90 {np.percentile(xm,90):.1f}, worst {xm.max():.1f} cm",flush=True)

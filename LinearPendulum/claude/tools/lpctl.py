@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Herramienta de PC para el firmware del péndulo lineal.
+"""PC tool for the linear pendulum firmware.
 
-Ejemplos:
-  lpctl.py cmd get                                   # envía comandos y muestra las respuestas
-  lpctl.py rec -d 3 -o logs/open.csv "open 0.2 300"  # envía comandos y registra 3 s
-  lpctl.py rec -u H,FALLO -u "H,fase=6" -d 120 -o logs/home.csv home   # registra hasta que acabe
-  lpctl.py mon -d 20                                 # muestra encoders y finales cada 0,2 s
+Examples:
+  lpctl.py cmd get                                   # send commands and show the replies
+  lpctl.py rec -d 3 -o logs/open.csv "open 0.2 300"  # send commands and record 3 s
+  lpctl.py rec -u H,FAIL -u "C,center" -d 120 -o logs/home.csv home   # record until it finishes
+  lpctl.py rec -d 60 --stop -o logs/test.csv run     # full run: homing, swing-up and balance
+  lpctl.py mon -d 20                                 # show encoders and limit switches every 0.2 s
 """
 import argparse
 import csv
@@ -81,7 +82,7 @@ def cmd_rec(a):
             w = csv.writer(f)
             w.writerow(COLS)
             w.writerows(rows)
-    print(f"{len(rows)} muestras" + (f" -> {a.out}" if a.out else ""))
+    print(f"{len(rows)} samples" + (f" -> {a.out}" if a.out else ""))
 
 
 def cmd_mon(a):
@@ -95,7 +96,7 @@ def cmd_mon(a):
                 tg = d.get('tg', '').split('/')
                 lv = int(d.get('lv', '0'), 16)
                 pins = '  '.join(f"{n}:{tg[i] if i < len(tg) else '?':>5}({(lv >> i) & 1})" for i, n in enumerate(['PA0', 'PA1', 'PA8', 'PA9']))
-                print(f"pos={d['pos']:>8}  pend={d['pend']:>7}  lim={d['lim']}   conmutaciones(nivel): {pins}", flush=True)
+                print(f"pos={d['pos']:>8}  pend={d['pend']:>7}  lim={d['lim']}   edges(level): {pins}", flush=True)
             elif l and not l.startswith("D,"):
                 print(l, flush=True)
 
@@ -108,7 +109,7 @@ def main():
     c = sp.add_parser("cmd"); c.add_argument("commands", nargs="+"); c.add_argument("-w", "--wait", type=float, default=0.3)
     r = sp.add_parser("rec"); r.add_argument("commands", nargs="*"); r.add_argument("-d", "--duration", type=float, default=5)
     r.add_argument("-o", "--out"); r.add_argument("--stop", action="store_true")
-    r.add_argument("-u", "--until", action="append", default=[], help="termina al recibir una línea que empiece así")
+    r.add_argument("-u", "--until", action="append", default=[], help="stop when a line starting with this text is received")
     mo = sp.add_parser("mon"); mo.add_argument("-d", "--duration", type=float, default=15)
     a = p.parse_args()
     {"cmd": cmd_cmd, "rec": cmd_rec, "mon": cmd_mon}[a.sub](a)

@@ -144,7 +144,7 @@ El frenado no empeora nada del comportamiento anterior (\cref{tab:pushmc}). Adem
 
 El frenado es un estado más de la máquina de estados, \cmd{PS\_BRAKE}, que se añadió primero al controlador de referencia en Python (\fich{ctrl.py}) y después al firmware (\fich{pendulum.c}). La verificación C/Python del \cref{sec:simulador} se amplió con un empujón de \SI{6}{\radian\per\second}: ambas implementaciones recorren la misma secuencia de estados (equilibrio, frenado, swing-up y equilibrio) con 2--3 ms de diferencia, que vienen de la aritmética de simple precisión del microcontrolador.
 
-Todos los parámetros se pueden cambiar en caliente con \cmd{pset} (\cref{app:referencia}): \texttt{brk} (0/1), \texttt{xstop}, \texttt{astop}, \texttt{abrk}, \texttt{kbrk}, \texttt{vbrk} y \texttt{xcatch}. Con \cmd{pset brk 0} se vuelve exactamente al comportamiento anterior. En los mensajes \texttt{Q} el nuevo estado aparece como \texttt{FRENADO}, y en el log como el estado 12.
+Todos los parámetros se pueden cambiar en caliente con \cmd{pset} (\cref{app:referencia}): \texttt{brk} (0/1), \texttt{xstop}, \texttt{astop}, \texttt{abrk}, \texttt{kbrk}, \texttt{vbrk} y \texttt{xcatch}. Con \cmd{pset brk 0} se vuelve exactamente al comportamiento anterior. En los mensajes \texttt{Q} el nuevo estado aparece como \texttt{BRAKE} (\texttt{Q,state=BRAKE,\dots}), y en el log como el estado 12.
 
 \section{Resultados en la maqueta}
 

@@ -20,4 +20,4 @@ with Pool(12) as p:
         nom=p.map(one,[(qx,qv,qi,e,30) for e in [dict(),dict(us=1.25),dict(K=0.9,tau=1.2,us=1.2)]])
         rob=p.map(one,[(qx,qv,qi,e,14) for e in GRID])
         okn=[x for x in nom if x]; okr=[x for x in rob if x]
-        print(f"qx={qx:<4} qv={qv:<3} QI={qi:<3} K={np.round(K,1)} | nominal: x std {np.mean([x[0] for x in okn]):5.1f} mm | malla resonancia {len(okr)}/27, a std peor {max(x[1] for x in okr):.2f}, xmax peor {max(x[2] for x in okr):.1f} cm", flush=True)
+        print(f"qx={qx:<4} qv={qv:<3} QI={qi:<3} K={np.round(K,1)} | nominal: x std {np.mean([x[0] for x in okn]):5.1f} mm | resonance grid {len(okr)}/27, worst a std {max(x[1] for x in okr):.2f}, worst xmax {max(x[2] for x in okr):.1f} cm", flush=True)

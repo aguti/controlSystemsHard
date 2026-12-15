@@ -14,7 +14,7 @@ Se reutiliza la cadena de compilación de la práctica anterior: HAL de ST, \tex
 El L6206 tiene dos entradas por puente, IN1 e IN2. Se usa el esquema \textbf{signo-magnitud}: según el signo del duty pedido, una entrada recibe el PWM y la otra se mantiene a 0. Con las dos a 0, el puente cortocircuita el motor (freno).
 
 \begin{lstlisting}
-static void bridge_write(float u)          /* u en [-1, 1] */
+static void bridge_write(float u)          /* u in [-1, 1] */
 {
     uint32_t ccr = (uint32_t)(fabsf(u) * (PWM_ARR + 1u) + 0.5f);
     if (u >= 0.0f) { SET_COMPARE(CH2, 0);  SET_COMPARE(CH1, ccr); }
@@ -41,7 +41,7 @@ float motor_set(float u)
     int8_t s = (u > 0) ? 1 : (u < 0 ? -1 : 0);
     for (int i = 0; i < 2; i++)
         if ((lim_state[i] || limit_raw(i)) && s == lim_dir[i])
-            u = 0.0f, s = 0;     /* bloquea sólo el sentido que va hacia ese final */
+            u = 0.0f, s = 0;     /* block only the direction towards that switch */
     bridge_write(u);
     return u;
 }
@@ -90,8 +90,8 @@ El péndulo tiene una dinámica inestable con polo en $+\omega_0 \approx \SI{10,
 La UART2 va al ST-LINK, que aparece en el PC como \fich{/dev/ttyACM0}. Funciona a \num{460800} baudios. El protocolo es de texto, una orden por línea, y la placa responde con líneas que empiezan por una letra que indica su tipo:
 
 \begin{itemize}
-  \item \texttt{D,\dots}: muestra del registro: \texttt{t\_ms, pos, pend, vref, vel, u\_x1000, flags}. Durante el control del péndulo se registra a \SI{500}{\hertz}. El campo \texttt{vref} lleva entonces la aceleración pedida ($\times 1000$), y los 4 bits altos de \texttt{flags}, el estado: 8 espera, 9 swing-up, 10 equilibrio y 11 fallo.
-  \item \texttt{H,}, \texttt{E,}, \texttt{L,}, \texttt{R,}, \texttt{C,}, \texttt{P,}, \texttt{Q,}\dots: eventos, como cambio de fase del homing, final pulsado o liberado, centro alcanzado o cambio de estado del control.
+  \item \texttt{D,\dots}: muestra del registro: \texttt{t\_ms, pos, pend, vref, vel, u\_x1000, flags}. Durante el control del péndulo se registra a \SI{500}{\hertz}. El campo \texttt{vref} lleva entonces la aceleración pedida ($\times 1000$), y los 4 bits altos de \texttt{flags}, el estado: 8 espera, 9 swing-up, 10 equilibrio, 11 fallo y 12 frenado (\cref{cap:perturbaciones}).
+  \item \texttt{H,}, \texttt{E,}, \texttt{L,}, \texttt{R,}, \texttt{C,}, \texttt{P,}, \texttt{Q,}\dots: eventos, como cambio de fase del homing, final pulsado o liberado, centro alcanzado o cambio de estado del control. Todos los mensajes, igual que el código y sus comentarios, están en inglés: por ejemplo \texttt{L,lim1 pressed,pos=-2081}, \texttt{C,center: \dots} o \texttt{Q,state=BALANCE,\dots}.
   \item \texttt{P,}/\texttt{Q,} en respuesta a \cmd{pget}: el valor de todos los parámetros.
 \end{itemize}
 
@@ -104,7 +104,7 @@ Todos los parámetros del controlador se pueden leer y modificar sin recompilar:
 La herramienta \fich{tools/lpctl.py} envía órdenes y graba el registro en CSV. Se le pueden indicar condiciones de parada, por texto de evento o por duración. Por ejemplo:
 
 \begin{lstlisting}[style=sh]
-python3 tools/lpctl.py rec -d 60 -u "Q,estado=FALLO" -o logs/full_3.csv --stop run
+python3 tools/lpctl.py rec -d 60 -u "Q,state=FAULT" -o logs/full_3.csv --stop run
 \end{lstlisting}
 
 Esta orden lanza \cmd{run}, graba \SI{60}{\second} (o hasta que el control falle), guarda el CSV y envía \cmd{stop} al terminar. La lista completa de órdenes está en el \cref{app:referencia}.

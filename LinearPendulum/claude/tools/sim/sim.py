@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Simulación de la maqueta + controlador (ctrl.py).
+"""Simulation of the rig + controller (ctrl.py).
 
-Planta continua integrada a 0,1 ms: carro identificado (duty -> velocidad, rozamiento seco) y
-péndulo identificado acoplado por la aceleración real del carro. Medidas cuantificadas en cuentas.
+Continuous plant integrated at 0.1 ms: identified cart (duty -> velocity, dry friction) and
+identified pendulum coupled through the actual cart acceleration. Measurements quantised in counts.
 
-  sim.py                       # escenario nominal, figura en logs/sim_nominal.png
-  sim.py --mc 30               # Monte Carlo con errores de modelo
+  sim.py                       # nominal scenario, figure in logs/sim_nominal.png
+  sim.py --mc 30               # Monte Carlo with model errors
 """
 import argparse
 import math
@@ -19,9 +19,9 @@ SUB = 10
 
 def run(T=15.0, gains=None, err=None, seed=0, phi0=0.0, noise_cnt=0, delay_ticks=0, verbose=False, zero_err=0.0, res=True,
         stribeck=True, push=None):
-    """push = (t0, dw, dur): empujón en la varilla, cambio total de velocidad angular dw (rad/s)
-    repartido uniformemente en dur segundos a partir de t0."""
-    """err: factores multiplicativos de la planta real frente al modelo del controlador."""
+    """err: multiplicative factors of the true plant with respect to the controller model.
+    push = (t0, dw, dur): push on the rod, total angular velocity change dw (rad/s)
+    spread evenly over dur seconds starting at t0."""
     rng = np.random.default_rng(seed)
     e = dict(K=1.0, tau=1.0, u0=1.0, w0=1.0, b=1.0, c=1.0, fc=1.0, fr=1.0, zr=1.0, us=1.0)
     if err:
@@ -33,10 +33,10 @@ def run(T=15.0, gains=None, err=None, seed=0, phi0=0.0, noise_cnt=0, delay_ticks
     stuck = True
     w0, b, c, fc = P.W0 * e['w0'], P.B * e['b'], P.C_VISC * e['c'], P.FC * e['fc']
     wr, zr = 2 * math.pi * P.FR_RES * e['fr'], P.ZR_RES * e['zr']
-    xp, vp = 0.0, 0.0               # pivote (cuentas, cuentas/s), unido al motor por la resonancia
+    xp, vp = 0.0, 0.0               # pivot (counts, counts/s), tied to the motor through the resonance
 
     ctl = Controller(g=gains or Gains())
-    x, v = 0.0, 0.0                 # cuentas, cuentas/s
+    x, v = 0.0, 0.0                 # counts, counts/s
     phi, w = phi0, 0.0
     ctl.reset(0, int(round(phi / P.RAD_PER_CNT)))
     n = int(T / P.TS)
@@ -50,7 +50,7 @@ def run(T=15.0, gains=None, err=None, seed=0, phi0=0.0, noise_cnt=0, delay_ticks
         upipe.append(u)
         u_app = upipe.pop(0)
         for _ in range(SUB):
-            # carro: rozamiento estático us, dinámico con efecto Stribeck
+            # cart: static friction us, kinetic with Stribeck effect
             if stuck:
                 if abs(u_app) > us:
                     stuck = False
@@ -62,7 +62,7 @@ def run(T=15.0, gains=None, err=None, seed=0, phi0=0.0, noise_cnt=0, delay_ticks
                 uf = u0 - (u0 - uk0) * math.exp(-abs(v) / P.VS_CART)
                 acc = (K * (u_app - uf * math.copysign(1, v)) - v) / tau
                 vn = v + dt * acc
-                if vn * v <= 0 and abs(u_app) <= us:      # cruza por cero sin fuerza para seguir: se pega
+                if vn * v <= 0 and abs(u_app) <= us:      # crosses zero without enough force to continue: sticks
                     stuck = True
                     acc, v = 0.0, 0.0
             if res:
@@ -89,7 +89,7 @@ def summary(log):
     bal = np.where(st == BALANCE)[0]
     fault = np.any(st == FAULT)
     t_catch = t[bal[0]] if len(bal) else None
-    # equilibrio sostenido: los últimos 3 s en BALANCE
+    # sustained balance: the last 3 s in BALANCE
     held = len(bal) and np.all(st[-3000:] == BALANCE)
     last = slice(-3000, None)
     return dict(t_catch=t_catch, held=bool(held), fault=bool(fault),
@@ -104,14 +104,14 @@ def plot(log, fn):
     import matplotlib.pyplot as plt
     t = log[:, 0]
     f, ax = plt.subplots(5, 1, sharex=True, figsize=(10, 11))
-    ax[0].plot(t, np.degrees(log[:, 3])); ax[0].set_ylabel("theta [deg]\n(0 = arriba)")
+    ax[0].plot(t, np.degrees(log[:, 3])); ax[0].set_ylabel("theta [deg]\n(0 = upright)")
     ax[0].axhline(0, color="k", lw=0.5)
-    ax[1].plot(t, log[:, 1] * 100); ax[1].set_ylabel("x carro [cm]")
+    ax[1].plot(t, log[:, 1] * 100); ax[1].set_ylabel("cart x [cm]")
     for s in (-1, 1):
         ax[1].axhline(s * P.X_LIM_SWITCH * 100, color="r", ls="--", lw=0.8)
-    ax[2].plot(t, log[:, 5]); ax[2].set_ylabel("a pedida [m/s²]")
+    ax[2].plot(t, log[:, 5]); ax[2].set_ylabel("requested a [m/s²]")
     ax[3].plot(t, log[:, 6]); ax[3].set_ylabel("duty")
-    ax[4].plot(t, log[:, 7]); ax[4].set_ylabel("estado\n1 swing 2 bal 3 fallo"); ax[4].set_xlabel("t [s]")
+    ax[4].plot(t, log[:, 7]); ax[4].set_ylabel("state\n1 swing 2 bal 3 fault 4 brake"); ax[4].set_xlabel("t [s]")
     for a in ax:
         a.grid(alpha=0.3)
     f.tight_layout()
@@ -140,6 +140,6 @@ if __name__ == "__main__":
             ok += s['held'] and not s['fault']
             if not s['held'] or s['fault']:
                 worst.append((i, {k: round(v, 2) for k, v in err.items()}, s))
-        print(f"Monte Carlo: {ok}/{a.mc} equilibran al final sin fallo")
+        print(f"Monte Carlo: {ok}/{a.mc} balancing at the end without fault")
         for w in worst[:8]:
-            print("  fallo", w)
+            print("  failure", w)

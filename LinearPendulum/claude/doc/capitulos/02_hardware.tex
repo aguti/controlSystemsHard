@@ -63,10 +63,10 @@ Para el segundo encoder había dos candidatos: TIM4 en PB6/PB7 y TIM1 en PA8/PA9
 TIM1 es de 16 bits: su contador da la vuelta cada \num{65536} cuentas, es decir, cada 27 vueltas del péndulo. Durante el swing-up el péndulo puede dar varias vueltas seguidas, así que el contador se \textbf{extiende por software a 32 bits}. En cada tick de \SI{1}{\milli\second} se calcula la diferencia con la lectura anterior como entero de 16 bits con signo y se acumula:
 
 \begin{lstlisting}
-void enc_pend_update(void)            /* llamada cada 1 ms */
+void enc_pend_update(void)            /* called every 1 ms */
 {
     uint16_t c = (uint16_t)__HAL_TIM_GET_COUNTER(&htim1);
-    pend_acc += (int16_t)(c - pend_last);   /* el desbordamiento se cancela */
+    pend_acc += (int16_t)(c - pend_last);   /* the wrap-around cancels out */
     pend_last = c;
 }
 \end{lstlisting}

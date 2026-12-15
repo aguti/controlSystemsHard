@@ -3,7 +3,7 @@ from multiprocessing import Pool
 import sim
 from robust import make
 from ctrl import BALANCE
-CFGS = {'actual': dict(), 'R1+notch12Q0.7': dict(R=1.0, notch=12, nq=0.7), 'R1+notch13Q1': dict(R=1.0, notch=13, nq=1),
+CFGS = {'current': dict(), 'R1+notch12Q0.7': dict(R=1.0, notch=12, nq=0.7), 'R1+notch13Q1': dict(R=1.0, notch=13, nq=1),
         'R1+obs10': dict(R=1.0, wop=10)}
 def one(args):
     name, i = args
@@ -20,5 +20,5 @@ with Pool(12) as p:
     for name in CFGS:
         r = p.map(one, [(name, i) for i in range(100)]); ok = [x for x in r if x]
         a = np.array([x[0] for x in ok])
-        print(f"{name:<16} equilibra {len(ok):3d}/100 | a std: mediana {np.median(a):.2f}, p90 {np.percentile(a,90):.2f}, peor {a.max():.2f} m/s² | "
-              f"vibración grande (a std>1): {np.sum(a>1)} | theta std mediana {np.median([x[1] for x in ok]):.2f} deg", flush=True)
+        print(f"{name:<16} balances {len(ok):3d}/100 | a std: median {np.median(a):.2f}, p90 {np.percentile(a,90):.2f}, worst {a.max():.2f} m/s² | "
+              f"large vibration (a std>1): {np.sum(a>1)} | theta std median {np.median([x[1] for x in ok]):.2f} deg", flush=True)

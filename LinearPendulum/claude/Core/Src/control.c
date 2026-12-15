@@ -7,7 +7,7 @@
 
 #define LOG_N     1024u
 #define EV_N      32u
-#define VWIN      20u        /* ventana de la estimación de velocidad (ms) */
+#define VWIN      20u        /* velocity estimation window (ms) */
 
 #define SEEK_TIMEOUT_MS   40000u
 #define STALL_MS          800u
@@ -21,12 +21,12 @@ static volatile ctrl_mode_t req_mode = MODE_IDLE;
 static volatile bool mode_req;
 static uint32_t t_ms, t_mode, t_phase, t_stall, t_settle;
 
-/* velocidad */
+/* velocity */
 static int32_t pos_hist[VWIN];
 static uint32_t ph_i;
 static float vel;
 
-/* PI de velocidad */
+/* velocity PI */
 static float vint;
 
 /* homing */
@@ -36,16 +36,16 @@ static int32_t h_pos1, h_pos2, h_target;
 static bool homed;
 static int32_t travel[2];
 
-/* homing en lazo abierto */
+/* open-loop homing */
 #define OH_RAMP_MS   300u
 #define OH_PAUSE_MS  300u
 static volatile ohome_state_t ohs;
 static int  oh_dir, oh_limA, oh_limB;
-static int8_t oh_sgn;                  /* signo del duty en el tramo actual */
-static bool oh_left;                   /* ya ha soltado el final del que sale */
-static uint32_t oh_t_rel, oh_T[2];     /* instante en que soltó el final; tiempos A->B y B->A */
+static int8_t oh_sgn;                  /* duty sign in the current leg */
+static bool oh_left;                   /* already released the switch it is leaving */
+static uint32_t oh_t_rel, oh_T[2];     /* time the switch was released; A->B and B->A times */
 
-/* diagnóstico: conmutaciones de cada pin de encoder (PA0, PA1, PA8, PA9), muestreadas a 1 kHz */
+/* diagnostics: edge counts of each encoder pin (PA0, PA1, PA8, PA9), sampled at 1 kHz */
 static const uint16_t tg_pin[4] = { GPIO_PIN_0, GPIO_PIN_1, GPIO_PIN_8, GPIO_PIN_9 };
 static volatile uint32_t tg_cnt[4];
 static uint32_t tg_last;
@@ -53,7 +53,7 @@ uint32_t control_toggles(int i) { return tg_cnt[i]; }
 uint32_t control_pinlevels(void) { return tg_last; }
 void control_toggles_zero(void) { for (int i = 0; i < 4; i++) tg_cnt[i] = 0; }
 
-/* modo RUN */
+/* RUN mode */
 #define SETTLE_TIMEOUT_MS 60000u
 static volatile run_phase_t rph;
 static int32_t st_ref;
@@ -61,7 +61,7 @@ static uint32_t st_t0, st_begin;
 static pstate_t ps_prev;
 run_phase_t control_run_phase(void) { return rph; }
 
-/* finales (para informar de cambios) */
+/* limit switches (to report changes) */
 static bool lim_prev[2];
 
 static sample_t logbuf[LOG_N];
@@ -157,7 +157,7 @@ static void go_idle(void)
     motor_enable(false);
 }
 
-/* PI de velocidad con anti-windup; devuelve el duty pedido */
+/* velocity PI with anti-windup; returns the requested duty */
 static float vel_loop(float vref)
 {
     float e = vref - vel;
@@ -175,7 +175,7 @@ static void phase(home_state_t s, int32_t pos)
     ev('H', s, pos, 0);
 }
 
-/* Detecta que el carro está atascado (contra un tope sin final de carrera, p. ej.) */
+/* Detects a stalled cart (e.g. against an end stop without a limit switch) */
 static bool stalled(float u, float vref)
 {
     if (fabsf(u) < 0.9f * g_par.umax || fabsf(vel) > 0.1f * fabsf(vref)) { t_stall = t_ms; return false; }
@@ -196,7 +196,7 @@ static void home_fail(int32_t why, int32_t pos)
     go_idle();
 }
 
-/* Devuelve el duty pedido */
+/* Returns the requested duty */
 static float home_step(int32_t pos, float *vref)
 {
     uint32_t tp = t_ms - t_phase;
@@ -214,7 +214,7 @@ static float home_step(int32_t pos, float *vref)
                 h_dir = -h_dir;
                 phase(H_BACK1, pos);
             } else if (k == h_lim1) {
-                home_fail(1, pos);          /* el mismo final dos veces: cableado o sentido raro */
+                home_fail(1, pos);          /* the same switch twice: wiring or direction problem */
             } else {
                 h_lim2 = k; h_pos2 = pos;
                 ev('E', k, pos, h_dir);
@@ -252,7 +252,7 @@ static float home_step(int32_t pos, float *vref)
         if (labs(e) <= g_par.tol && fabsf(vel) < 50.0f) {
             if (t_settle == 0) t_settle = t_ms;
             if (t_ms - t_settle >= SETTLE_MS) {
-                /* el centro pasa a ser x = 0 */
+                /* the center becomes x = 0 */
                 enc_motor_set(pos - h_target);
                 for (uint32_t i = 0; i < VWIN; i++) pos_hist[i] -= h_target;
                 travel[h_lim1] = h_pos1 - h_target;
@@ -282,11 +282,11 @@ static float home_step(int32_t pos, float *vref)
     }
 }
 
-/* ---------- Homing en lazo abierto (sin encoder) ----------
- * SEEK1: duty constante en hdir hasta pulsar un final (A).  PAUSE.
- * RUN2 : sentido contrario; al soltar A arranca el cronómetro; al pulsar B -> T[0] = A->B.  PAUSE.
- * RUN3 : vuelta; suelta B (cronómetro); al pulsar A -> T[1] = B->A.  PAUSE.
- * CENTER: sale de A en el mismo sentido que RUN2 y, desde que suelta A, avanza T[0]/2.
+/* ---------- Open-loop homing (no encoder) ----------
+ * SEEK1: constant duty in hdir until a switch (A) is pressed.  PAUSE.
+ * RUN2 : opposite direction; the timer starts when A is released; when B is pressed -> T[0] = A->B.  PAUSE.
+ * RUN3 : way back; releases B (timer); when A is pressed -> T[1] = B->A.  PAUSE.
+ * CENTER: leaves A in the RUN2 direction and, from the moment A is released, runs for T[0]/2.
  */
 static void ophase(ohome_state_t s, int8_t sgn)
 {
@@ -308,7 +308,7 @@ static float oh_duty(void)
 {
     uint32_t tp = t_ms - t_phase;
     float d = g_par.oh_duty;
-    if (tp < OH_RAMP_MS) d *= 0.3f + 0.7f * (float)tp / OH_RAMP_MS;   /* arranque suave */
+    if (tp < OH_RAMP_MS) d *= 0.3f + 0.7f * (float)tp / OH_RAMP_MS;   /* soft start */
     return (float)oh_sgn * clampf(d, g_par.umax);
 }
 
@@ -329,7 +329,7 @@ static float ohome_step(void)
         int from = (ohs == O_RUN2) ? oh_limA : oh_limB;
         if (!oh_left) {
             if (!limit_pressed(from)) { oh_left = true; oh_t_rel = t_ms; }
-            else if (tp > 3000u) { ohome_fail(5); return 0.0f; }   /* no consigue separarse del final */
+            else if (tp > 3000u) { ohome_fail(5); return 0.0f; }   /* cannot back off the switch */
         } else if (k >= 0) {
             if (ohs == O_RUN2) {
                 if (k == oh_limA) { ohome_fail(1); return 0.0f; }
@@ -388,7 +388,7 @@ void control_tick(void)
     limits_update();
     int32_t pos = enc_motor();
 
-    /* velocidad: diferencia sobre una ventana de VWIN ms */
+    /* velocity: difference over a VWIN ms window */
     int32_t old = pos_hist[ph_i];
     pos_hist[ph_i] = pos;
     ph_i = (ph_i + 1) % VWIN;
@@ -461,7 +461,7 @@ void control_tick(void)
         u = ohome_step();
         break;
     case MODE_SINE: {
-        /* aceleración senoidal con arranque y parada suaves (200 ms) */
+        /* sinusoidal acceleration with soft start and stop (200 ms) */
         float tt = (float)tm * 1e-3f, T = (float)g_par.sine_ms * 1e-3f, env = 1.0f;
         if (tt < 0.2f) env = tt / 0.2f;
         else if (tt > T - 0.2f) env = (T - tt) / 0.2f;
@@ -477,7 +477,7 @@ void control_tick(void)
         if (rph == R_HOME) {
             u = home_step(pos, &vref);
         } else if (rph == R_SETTLE) {
-            /* carro frenado en el centro; espera a que la varilla deje de oscilar -> está abajo */
+            /* cart braked at the center; wait for the rod to stop swinging -> it is hanging down */
             int32_t pc = enc_pend();
             if (labs(pc - st_ref) > g_par.settle_cnt) { st_ref = pc; st_t0 = t_ms; }
             if (t_ms - st_t0 >= g_par.settle_ms) {
@@ -493,7 +493,7 @@ void control_tick(void)
                 go_idle();
             }
         } else if (rph == R_CTRL) {
-            if (limit_raw(0) || limit_raw(1)) {          /* nunca debería llegar a un final */
+            if (limit_raw(0) || limit_raw(1)) {          /* it should never reach a switch */
                 ev('Q', PS_FAULT, pos, 32767);
                 go_idle();
                 break;
@@ -505,17 +505,17 @@ void control_tick(void)
                 ps_prev = ps;
             }
             if (ps == PS_FAULT) { go_idle(); u = 0.0f; }
-            vref = pend_acmd() * 1000.0f;           /* en el log: aceleración pedida en mm/s^2 */
+            vref = pend_acmd() * 1000.0f;           /* in the log: requested acceleration in mm/s^2 */
         }
         break;
     }
     float ua = motor_set(u);
-    /* si el final bloquea el duty, el integrador no debe seguir creciendo */
+    /* if the switch blocks the duty, the integrator must not keep growing */
     if (u != 0.0f && ua == 0.0f) vint = 0.0f;
 
     uint8_t st4 = (mode == MODE_OHOME) ? (uint8_t)ohs : (uint8_t)hs;
     if (mode == MODE_RUN && rph == R_SETTLE) st4 = 8;
-    if (mode == MODE_RUN && rph == R_CTRL) st4 = (uint8_t)(8 + pend_state());   /* 9 swing, 10 equilibrio, 11 fallo, 12 frenado */
+    if (mode == MODE_RUN && rph == R_CTRL) st4 = (uint8_t)(8 + pend_state());   /* 9 swing, 10 balance, 11 fault, 12 brake */
     uint8_t fl = (limit_pressed(0) ? 1u : 0u) | (limit_pressed(1) ? 2u : 0u) | (uint8_t)(st4 << 4);
     if (mode != MODE_IDLE) push_sample(pos, vref, ua, fl);
     if (t_ms % 500u == 0) HAL_GPIO_TogglePin(LED_PORT, LED_PIN);

@@ -11,7 +11,7 @@ make -j8 && make flash
 python3 tools/lpctl.py mon -d 20
 
 # homing y medida del recorrido
-python3 tools/lpctl.py rec -d 40 -u "C,centro" -u "H,FALLO" home
+python3 tools/lpctl.py rec -d 40 -u "C,center" -u "H,FAIL" home
 python3 tools/travel_test.py -n 10 -v 800 -o logs/travel.csv
 
 # identificación
@@ -31,8 +31,8 @@ python3 tools/sim/robust.py          # malla de 27 plantas con resonancia
 python3 tools/sim/mc_res.py          # Monte Carlo de 100 plantas
 
 # prueba completa en la maqueta y análisis
-python3 tools/lpctl.py rec -d 60 -u "Q,estado=FALLO" -u "P,RUN: FALLO" \
-        -u "H,FALLO" -o logs/prueba.csv --stop run
+python3 tools/lpctl.py rec -d 60 -u "Q,state=FAULT" -u "P,RUN: FAIL" \
+        -u "H,FAIL" -o logs/prueba.csv --stop run
 python3 tools/plot_run.py logs/prueba.csv
 
 # figuras de este documento

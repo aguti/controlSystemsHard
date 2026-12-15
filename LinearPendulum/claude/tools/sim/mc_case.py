@@ -11,4 +11,4 @@ if __name__=="__main__":
     i=int(sys.argv[1]); lg=case(i,png=f'/tmp/claude-1000/s/276278797483/scratchpad/case{i}.png')
     st=lg[:,7]; t=lg[:,0]
     for c in np.where(np.diff(st)!=0)[0]:
-        print('t=%.3f estado %d->%d th=%.1f w=%.2f x=%.3f v=%.3f'%(t[c+1],st[c],st[c+1],np.degrees(lg[c+1,3]),lg[c+1,4],lg[c+1,1],lg[c+1,2]))
+        print('t=%.3f state %d->%d th=%.1f w=%.2f x=%.3f v=%.3f'%(t[c+1],st[c],st[c+1],np.degrees(lg[c+1,3]),lg[c+1,4],lg[c+1,1],lg[c+1,2]))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Diseño: LQR de equilibrio (entrada = aceleración del carro) y ganancias de los observadores.
+"""Design: balance LQR (input = cart acceleration) and observer gains.
 
-Modelo linealizado arriba, estado s = [x, v, theta, omega] (m, m/s, rad, rad/s), entrada a (m/s^2):
+Model linearised upright, state s = [x, v, theta, omega] (m, m/s, rad, rad/s), input a (m/s^2):
     x' = v,  v' = a,  theta' = omega,  omega' = w0^2 theta - c omega + b a
 """
 import numpy as np
@@ -9,16 +9,16 @@ from scipy.linalg import solve_discrete_are, expm
 
 from params import W0, C_VISC, B, TS
 
-# Pesos del LQR (se ajustan con la simulación)
+# LQR weights (tuned in simulation)
 Q = np.diag([60.0, 4.0, 30.0, 0.5])
 R = np.array([[1.0]])
-QI = 20.0          # peso de la integral de x (corrige el error del cero del ángulo)
+QI = 20.0          # weight of the integral of x (corrects the angle zero error)
 
-# Notch sobre la aceleración pedida en equilibrio, contra la resonancia motor-pivote de 14,5 Hz
+# Notch on the requested balance acceleration, against the 14.5 Hz motor-pivot resonance
 NOTCH_F = 12.0
 NOTCH_Q = 0.7
 
-# Ancho de banda de los observadores (rad/s)
+# Observer bandwidth (rad/s)
 WO_CART = 2 * np.pi * 25
 WO_PEND = 2 * np.pi * 20
 
@@ -33,7 +33,7 @@ def c2d(A, Bm, ts):
 
 
 def lqr(integral=None):
-    """Devuelve K para s = [x, v, theta, omega] o, con integral, s = [x, v, theta, omega, xi] (xi = int x dt)."""
+    """Returns K for s = [x, v, theta, omega] or, with integral, s = [x, v, theta, omega, xi] (xi = int x dt)."""
     qi = QI if integral is None else integral
     A = np.array([[0, 1, 0, 0],
                   [0, 0, 0, 0],
@@ -52,7 +52,7 @@ def lqr(integral=None):
     return Kd.ravel(), np.log(cl) / TS
 
 
-# Ganancias más rígidas en posición del carro justo tras la captura (pasan a las nominales en K2_MS)
+# Stiffer cart-position gains right after the catch (blend into the nominal ones over K2_MS)
 Q_K2 = (600, 20, 30, 0.5)
 K2_MS = 1000
 
@@ -68,11 +68,11 @@ def lqr_k2():
 
 
 def observer_gains(wo):
-    """Observador predictor-corrector de un doble integrador con entrada de aceleración conocida.
-    Polos del error en z = exp(-wo Ts) (dobles). Corrección: xh += l1 e, vh += l2 e."""
+    """Predictor-corrector observer of a double integrator with known acceleration input.
+    Error poles at z = exp(-wo Ts) (double). Correction: xh += l1 e, vh += l2 e."""
     p = np.exp(-wo * TS)
     # error: [ex, ev]_{k+1} = (I - L C) Phi [ex, ev]_k, Phi = [[1, Ts], [0, 1]]
-    # polinomio característico: z^2 - (2 - l1 - Ts l2) z + (1 - l1) = (z - p)^2
+    # characteristic polynomial: z^2 - (2 - l1 - Ts l2) z + (1 - l1) = (z - p)^2
     l1 = 1 - p**2
     l2 = (2 - l1 - 2 * p) / TS
     return l1, l2
@@ -81,5 +81,5 @@ def observer_gains(wo):
 if __name__ == "__main__":
     K, poles = lqr()
     print("K_lqr (a = -K s) =", np.array2string(K, precision=4))
-    print("polos en lazo cerrado (rad/s):", np.array2string(poles, precision=2))
-    print("observador carro:", observer_gains(WO_CART), " péndulo:", observer_gains(WO_PEND))
+    print("closed-loop poles (rad/s):", np.array2string(poles, precision=2))
+    print("cart observer:", observer_gains(WO_CART), " pendulum observer:", observer_gains(WO_PEND))

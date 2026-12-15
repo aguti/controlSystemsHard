@@ -1,4 +1,4 @@
-/* Stubs mínimos de newlib (no se usa E/S de ficheros) */
+/* Minimal newlib stubs (no file I/O is used) */
 #include <sys/stat.h>
 #include <errno.h>
 int _close(int f) { return -1; }
@@ -11,7 +11,7 @@ int _read(int f, char *p, int n) { return 0; }
 int _write(int f, char *p, int n) { return n; }
 void _exit(int s) { while (1) { } }
 
-extern char end;   /* definido en el linker script */
+extern char end;   /* defined in the linker script */
 void *_sbrk(int incr)
 {
     static char *heap = &end;

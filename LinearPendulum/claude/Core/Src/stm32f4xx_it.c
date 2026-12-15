@@ -13,7 +13,7 @@ void SysTick_Handler(void) { HAL_IncTick(); }
 void TIM6_DAC_IRQHandler(void) { HAL_TIM_IRQHandler(&htim6); }
 void USART2_IRQHandler(void) { HAL_UART_IRQHandler(&huart2); }
 
-/* Finales de carrera PA6 / PA7 */
+/* Limit switches PA6 / PA7 */
 void EXTI9_5_IRQHandler(void)
 {
     if (__HAL_GPIO_EXTI_GET_IT(LIM1_PIN)) { __HAL_GPIO_EXTI_CLEAR_IT(LIM1_PIN); limit_exti(0); }

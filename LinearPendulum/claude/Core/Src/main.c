@@ -1,25 +1,26 @@
 /*
- * Péndulo invertido lineal — NUCLEO-F446RE + X-NUCLEO-IHM04A1
- * Fase 1: accionamiento del carro, finales de carrera y búsqueda de topes (homing).
+ * Linear inverted pendulum — NUCLEO-F446RE + X-NUCLEO-IHM04A1
+ * Cart drive, limit switches, homing, identification and pendulum control (swing-up + LQR).
  *
- * Protocolo serie (460800 8N1, líneas terminadas en '\n'):
- *   stop                      motor deshabilitado
- *   open <duty> <ms>          lazo abierto (duty limitado a umax)
- *   tail <ms>                 tras 'open', sigue registrando <ms> con el motor frenado (def. 500)
- *   vel <cuentas/s> <ms>      lazo de velocidad
- *   goto <cuentas>            mover a una posición
- *   sine <a m/s^2> <f Hz>     identificación: aceleración senoidal del carro (dura 'sinems' ms, def. 4000)
- *   run                       homing -> espera a que la varilla esté quieta (= abajo) -> swing-up + LQR
- *   pset <nombre> <v> | pget | pdef   parámetros del control del péndulo (ver pendulum.c)
- *   home                      busca los dos topes y deja el carro en el centro (centro = 0)
- *   ohome                     igual pero SIN encoder: lazo abierto, finales de carrera y tiempos
- *   ohduty <duty> | ohtime <ms>   duty y timeout por tramo del homing en lazo abierto
+ * Serial protocol (460800 8N1, lines terminated by '\n'):
+ *   stop                      motor disabled
+ *   open <duty> <ms>          open loop (duty limited to umax)
+ *   tail <ms>                 after 'open', keep logging <ms> with the motor braked (default 500)
+ *   vel <counts/s> <ms>       velocity loop
+ *   goto <counts>             move to a position
+ *   sine <a m/s^2> <f Hz>     identification: sinusoidal cart acceleration (lasts 'sinems' ms, default 4000)
+ *   run                       homing -> wait until the rod is still (= down) -> swing-up + LQR
+ *   pset <name> <v> | pget | pdef   pendulum controller parameters (see pendulum.c)
+ *   home                      finds both end stops and leaves the cart at the center (center = 0)
+ *   ohome                     same but WITHOUT encoder: open loop, limit switches and timing
+ *   ohduty <duty> | ohtime <ms>   duty and per-leg timeout of the open-loop homing
  *   umax|kvp|kvi|kx|vhome|vmax|backoff|tol|hdir|log <v>
- *   limdir <i> <+1|-1|0>      fija a mano el sentido que lleva al final i
+ *   limdir <i> <+1|-1|0>      manually set the direction that leads to switch i
  *   zero | pzero | get
- * Salida:
- *   D,<t_ms>,<pos>,<pend>,<vref>,<vel>,<u_x1000>,<flags>     (flags: bit0 LIM1, bit1 LIM2, bits4-7 homing)
- *   P,...  parámetros/estado     L/R,... final pulsado/liberado     H,... homing     E,... tope encontrado
+ * Output:
+ *   D,<t_ms>,<pos>,<pend>,<vref>,<vel>,<u_x1000>,<flags>     (flags: bit0 LIM1, bit1 LIM2, bits4-7 state)
+ *   P,...  parameters/status     L/R,... switch pressed/released     H,... homing     E,... end stop found
+ *   Q,...  pendulum controller state changes
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -125,7 +126,7 @@ static void handle_line(char *l)
     float a = 0, b = 0;
     int n = sscanf(l, "%15s %f %f", cmd, &a, &b);
     if (n < 1) return;
-    if (!strcmp(cmd, "pset")) {             /* pset <nombre> <valor>: parámetros del control del péndulo */
+    if (!strcmp(cmd, "pset")) {             /* pset <name> <value>: pendulum controller parameters */
         char name[16] = {0};
         float v;
         if (sscanf(l, "%*s %15s %f", name, &v) == 2) {
@@ -175,12 +176,12 @@ static void handle_line(char *l)
 static const char *fail_txt(int32_t c)
 {
     switch (c) {
-    case 1: return "mismo final dos veces";
-    case 2: return "atasco buscando tope (sin final de carrera?)";
-    case 3: return "timeout buscando tope";
-    case 4: return "atasco al separarse del final";
-    case 5: return "timeout al separarse del final";
-    case 6: return "timeout yendo al centro";
+    case 1: return "same limit switch twice";
+    case 2: return "stall while seeking end stop (no limit switch?)";
+    case 3: return "timeout seeking end stop";
+    case 4: return "stall while backing off the switch";
+    case 5: return "timeout backing off the switch";
+    case 6: return "timeout going to center";
     default: return "?";
     }
 }
@@ -206,37 +207,37 @@ int main(void)
         }
         while (control_pop_event(&e)) {
             switch (e.code) {
-            case 'L': snprintf(b, sizeof b, "L,lim%ld pulsado,pos=%ld,dir=%ld\n", (long)e.a + 1, (long)e.b, (long)e.c); break;
-            case 'R': snprintf(b, sizeof b, "R,lim%ld liberado,pos=%ld\n", (long)e.a + 1, (long)e.b); break;
-            case 'E': snprintf(b, sizeof b, "E,tope lim%ld en pos=%ld (sentido %+ld)\n", (long)e.a + 1, (long)e.b, (long)e.c); break;
+            case 'L': snprintf(b, sizeof b, "L,lim%ld pressed,pos=%ld,dir=%ld\n", (long)e.a + 1, (long)e.b, (long)e.c); break;
+            case 'R': snprintf(b, sizeof b, "R,lim%ld released,pos=%ld\n", (long)e.a + 1, (long)e.b); break;
+            case 'E': snprintf(b, sizeof b, "E,end stop lim%ld at pos=%ld (direction %+ld)\n", (long)e.a + 1, (long)e.b, (long)e.c); break;
             case 'H':
-                if (e.a == H_FAIL) snprintf(b, sizeof b, "H,FALLO,pos=%ld,%s\n", (long)e.b, fail_txt(e.c));
-                else snprintf(b, sizeof b, "H,fase=%ld,pos=%ld\n", (long)e.a, (long)e.b);
+                if (e.a == H_FAIL) snprintf(b, sizeof b, "H,FAIL,pos=%ld,%s\n", (long)e.b, fail_txt(e.c));
+                else snprintf(b, sizeof b, "H,phase=%ld,pos=%ld\n", (long)e.a, (long)e.b);
                 break;
-            case 'C': snprintf(b, sizeof b, "C,centro: lim1=%ld lim2=%ld (cuentas desde el centro), err=%ld\n", (long)e.a, (long)e.b, (long)e.c); break;
-            case 'G': snprintf(b, sizeof b, "G,goto fin pos=%ld err=%ld%s\n", (long)e.a, (long)e.b, e.c ? " TIMEOUT" : ""); break;
+            case 'C': snprintf(b, sizeof b, "C,center: lim1=%ld lim2=%ld (counts from center), err=%ld\n", (long)e.a, (long)e.b, (long)e.c); break;
+            case 'G': snprintf(b, sizeof b, "G,goto done pos=%ld err=%ld%s\n", (long)e.a, (long)e.b, e.c ? " TIMEOUT" : ""); break;
             case 'O':
-                if (e.a == O_FAIL) snprintf(b, sizeof b, "O,FALLO,t=%ld ms,%s\n", (long)e.b, fail_txt(e.c));
-                else if (e.a == O_DONE) snprintf(b, sizeof b, "O,HECHO en el centro,t=%ld ms\n", (long)e.b);
-                else snprintf(b, sizeof b, "O,fase=%ld,t=%ld ms,sentido=%+ld\n", (long)e.a, (long)e.b, (long)e.c);
+                if (e.a == O_FAIL) snprintf(b, sizeof b, "O,FAIL,t=%ld ms,%s\n", (long)e.b, fail_txt(e.c));
+                else if (e.a == O_DONE) snprintf(b, sizeof b, "O,DONE at center,t=%ld ms\n", (long)e.b);
+                else snprintf(b, sizeof b, "O,phase=%ld,t=%ld ms,direction=%+ld\n", (long)e.a, (long)e.b, (long)e.c);
                 break;
-            case 'e': snprintf(b, sizeof b, "e,tope lim%ld alcanzado,t=%ld ms,sentido=%+ld\n", (long)e.a + 1, (long)e.b, (long)e.c); break;
+            case 'e': snprintf(b, sizeof b, "e,end stop lim%ld reached,t=%ld ms,direction=%+ld\n", (long)e.a + 1, (long)e.b, (long)e.c); break;
             case 'P':
-                if (e.a == R_HOME) snprintf(b, sizeof b, "P,RUN: buscando topes\n");
-                else if (e.a == R_SETTLE) snprintf(b, sizeof b, "P,RUN: carro centrado, esperando a que la varilla este quieta\n");
-                else if (e.a == R_CTRL) snprintf(b, sizeof b, "P,RUN: varilla quieta -> abajo = 0, arranca el control (x=%ld)\n", (long)e.b);
-                else snprintf(b, sizeof b, "P,RUN: FALLO la varilla no se queda quieta (pend=%ld)\n", (long)e.b);
+                if (e.a == R_HOME) snprintf(b, sizeof b, "P,RUN: seeking end stops\n");
+                else if (e.a == R_SETTLE) snprintf(b, sizeof b, "P,RUN: cart centered, waiting for the rod to be still\n");
+                else if (e.a == R_CTRL) snprintf(b, sizeof b, "P,RUN: rod still -> down = 0, control starts (x=%ld)\n", (long)e.b);
+                else snprintf(b, sizeof b, "P,RUN: FAIL the rod does not settle (pend=%ld)\n", (long)e.b);
                 break;
             case 'Q':
                 if (e.a == PS_FAULT && e.c == 32767)
-                    snprintf(b, sizeof b, "Q,estado=FALLO,pos=%ld (final de carrera)\n", (long)e.b);
+                    snprintf(b, sizeof b, "Q,state=FAULT,pos=%ld (limit switch)\n", (long)e.b);
                 else
-                    snprintf(b, sizeof b, "Q,estado=%s,pos=%ld,theta=%.1f deg%s\n",
-                             e.a == PS_SWING ? "SWING" : (e.a == PS_BALANCE ? "EQUILIBRIO" : (e.a == PS_BRAKE ? "FRENADO" : "FALLO")),
+                    snprintf(b, sizeof b, "Q,state=%s,pos=%ld,theta=%.1f deg%s\n",
+                             e.a == PS_SWING ? "SWING" : (e.a == PS_BALANCE ? "BALANCE" : (e.a == PS_BRAKE ? "BRAKE" : "FAULT")),
                              (long)e.b, (double)e.c / 10.0, e.a == PS_FAULT ? " (|x| > xfault)" : "");
                 break;
-            case 'T': snprintf(b, sizeof b, "T,recorrido %s = %ld ms\n", e.a == 0 ? "A->B" : "B->A", (long)e.b); break;
-            case 'S': snprintf(b, sizeof b, "S,atasco pos=%ld\n", (long)e.a); break;
+            case 'T': snprintf(b, sizeof b, "T,travel %s = %ld ms\n", e.a == 0 ? "A->B" : "B->A", (long)e.b); break;
+            case 'S': snprintf(b, sizeof b, "S,stall pos=%ld\n", (long)e.a); break;
             default:  snprintf(b, sizeof b, "?,%c\n", e.code); break;
             }
             tx_puts(b);

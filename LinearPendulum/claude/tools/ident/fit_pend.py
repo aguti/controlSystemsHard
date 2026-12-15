@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Identificación del péndulo colgando a partir de un golpe de carro (logs/pend_free_*.csv).
+"""Identification of the hanging pendulum from a cart kick (logs/pend_free_*.csv).
 
-Modelo (phi = ángulo desde la posición colgando, rad; a = aceleración del carro, m/s^2):
+Model (phi = angle from the hanging position, rad; a = cart acceleration, m/s^2):
     phi'' = -w0^2 sin(phi) - c phi' - fc*sign(phi') - b a cos(phi)
-Para un péndulo rígido ideal b = 1/l_eff y w0^2 = g/l_eff  ->  b = w0^2/g.
+For an ideal rigid pendulum b = 1/l_eff and w0^2 = g/l_eff  ->  b = w0^2/g.
 """
 import csv, sys
 import numpy as np
@@ -21,10 +21,10 @@ phi = np.array([int(x['pend']) for x in r]) * 2 * np.pi / CPR
 x = np.array([int(x['pos']) for x in r]) / CNT_PER_M
 dt = np.median(np.diff(t))
 
-# aceleración del carro: derivada suavizada
+# cart acceleration: smoothed derivative
 a = savgol_filter(x, 31, 3, deriv=2, delta=dt)
 
-# 1) libre: tras el pulso, picos -> frecuencia y decaimiento
+# 1) free response: after the kick, peaks -> frequency and decay
 t0 = t[np.argmax(np.abs(a) > 0.05 * np.max(np.abs(a)))] + 0.6
 m = t > t0
 tf, pf = t[m], phi[m] - np.mean(phi[-500:])
@@ -37,11 +37,11 @@ fit = least_squares(lambda p: damped(p, tf) - pf, [np.max(np.abs(pf)), 0.3, w_gu
 A, s, wd, ph = fit.x
 w0 = np.hypot(wd, s)
 zeta = s / w0
-print(f"Oscilación libre: wd = {wd:.3f} rad/s ({wd/2/np.pi:.3f} Hz), sigma = {s:.3f} 1/s, "
+print(f"Free oscillation: wd = {wd:.3f} rad/s ({wd/2/np.pi:.3f} Hz), sigma = {s:.3f} 1/s, "
       f"w0 = {w0:.3f} rad/s, zeta = {zeta:.4f}, RMS = {np.degrees(np.sqrt(np.mean(fit.fun**2))):.2f} deg")
-print(f"  -> l_eff = g/w0^2 = {G/w0**2*100:.2f} cm   (amplitud inicial {np.degrees(abs(A)):.1f} deg)")
+print(f"  -> l_eff = g/w0^2 = {G/w0**2*100:.2f} cm   (initial amplitude {np.degrees(abs(A)):.1f} deg)")
 
-# 2) ajuste completo con el golpe (b) usando simulación
+# 2) full fit including the kick (b) by simulation
 def sim(p):
     w0_, c_, b_, fc_ = p
     ph_, dph = phi[0], 0.0
@@ -62,7 +62,7 @@ for sgn in (1, -1):
         best = fr
 full = best
 w0f, cf, bf, fcf = full.x
-print(f"Ajuste completo: w0 = {w0f:.3f} rad/s, c = {cf:.4f} 1/s, fc = {fcf:.4f} rad/s^2, b = {bf:.3f} 1/m, "
+print(f"Full fit: w0 = {w0f:.3f} rad/s, c = {cf:.4f} 1/s, fc = {fcf:.4f} rad/s^2, b = {bf:.3f} 1/m, "
       f"RMS = {np.degrees(np.sqrt(np.mean(full.fun**2))):.2f} deg")
-print(f"  b ideal (w0^2/g) = {w0f**2/G:.3f} 1/m  -> l_eff por |b| = {100/abs(bf):.2f} cm, por w0 = {G/w0f**2*100:.2f} cm")
+print(f"  b ideal (w0^2/g) = {w0f**2/G:.3f} 1/m  -> l_eff from |b| = {100/abs(bf):.2f} cm, from w0 = {G/w0f**2*100:.2f} cm")
 np.save('logs/pend_params.npy', np.array([w0f, cf, bf, fcf]))

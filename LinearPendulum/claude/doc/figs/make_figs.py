@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Genera todas las figuras del documento a partir de los registros de la maqueta (logs/) y de la
-simulación (tools/sim/). Ejecutar desde la raíz del proyecto:
+"""Generates every figure of the report from the rig logs (logs/) and the simulation (tools/sim/).
+Run from the project root:
 
-    python3 doc/figs/make_figs.py
+    python3 doc/figs/make_figs.py          # all figures
+    python3 doc/figs/make_figs.py cmp      # simulation vs. rig comparisons only
+    python3 doc/figs/make_figs.py push     # disturbance rejection figures only
 
-Las figuras se guardan en doc/figs/*.pdf.
+Figures are written to doc/figs/*.pdf. Their labels are in Spanish because the report is in Spanish.
 """
 import csv
 import glob
@@ -30,7 +32,7 @@ from plot_run import load as load_run  # noqa: E402
 CNT_PER_M = 4160 / 0.435
 RAD_PER_CNT = 2 * math.pi / 2400
 
-# Paleta sobria y coherente en todo el documento
+# Plain colour palette, consistent across the whole report
 C1, C2, C3, C4, CG = "#1f5aa6", "#d0612a", "#2f8f5b", "#8a4fa3", "#777777"
 plt.rcParams.update({
     "font.family": "serif", "font.size": 9, "axes.titlesize": 9, "axes.labelsize": 9,
@@ -38,7 +40,7 @@ plt.rcParams.update({
     "axes.grid": True, "grid.alpha": 0.3, "axes.spines.top": False, "axes.spines.right": False,
     "lines.linewidth": 1.1, "savefig.bbox": "tight", "figure.dpi": 150,
 })
-W1, W2 = 6.3, 3.1   # ancho de página y media página (pulgadas)
+W1, W2 = 6.3, 3.1   # page width and half page width (inches)
 
 
 def save(fig, name):
@@ -82,13 +84,13 @@ def fig_homing():
     save(fig, "homing.pdf")
 
 
-# ---------------------------------------------------------------- 2. recorrido
+# ---------------------------------------------------------------- 2. travel
 def fig_travel():
     r = list(csv.DictReader(open("logs/travel_10.csv")))
-    c = np.array([int(x["ciclo"]) for x in r])
-    l1 = np.array([int(x["lim1_disparo"]) for x in r])
-    l2 = np.array([int(x["lim2_disparo"]) for x in r])
-    rec = np.array([int(x["recorrido"]) for x in r])
+    c = np.array([int(x["cycle"]) for x in r])
+    l1 = np.array([int(x["lim1_trip"]) for x in r])
+    l2 = np.array([int(x["lim2_trip"]) for x in r])
+    travel = np.array([int(x["travel"]) for x in r])
     fig, ax = plt.subplots(1, 2, figsize=(W1, 2.3))
     ax[0].plot(c, l1 + 2080, "o-", color=C1, ms=3, label="LIM1 (+2080)")
     ax[0].plot(c, l2 - 2080, "s-", color=C2, ms=3, label="LIM2 ($-$2080)")
@@ -96,15 +98,15 @@ def fig_travel():
     ax[0].set_ylabel("posición de disparo [cuentas]")
     ax[0].legend()
     ax[0].set_title("Repetibilidad de cada final")
-    ax[1].bar(c, rec - 4160, color=C3)
+    ax[1].bar(c, travel - 4160, color=C3)
     ax[1].set_xlabel("ciclo")
     ax[1].set_ylabel("recorrido $-$ 4160 [cuentas]")
-    ax[1].set_title(f"Recorrido: media {rec.mean():.1f}, desv. {rec.std(ddof=1):.1f} cuentas")
+    ax[1].set_title(f"Recorrido: media {travel.mean():.1f}, desv. {travel.std(ddof=1):.1f} cuentas")
     fig.tight_layout()
     save(fig, "travel.pdf")
 
 
-# ---------------------------------------------------------------- 3. identificación del carro
+# ---------------------------------------------------------------- 3. cart identification
 def cart_sim(params, t, p, u):
     K, tau, u0 = params
     x, v = p[0], 0.0
@@ -149,7 +151,7 @@ def fig_id_cart():
     fig.tight_layout()
     save(fig, "id_cart.pdf")
 
-    # velocidad de régimen frente a duty (relación lineal con zona muerta)
+    # steady-state speed vs. duty (linear with a dead zone)
     fig, ax = plt.subplots(figsize=(W2, 2.4))
     us, vs = [], []
     for f in sorted(glob.glob("logs/id_cart_*.csv")):
@@ -171,7 +173,7 @@ def fig_id_cart():
     save(fig, "cart_static.pdf")
 
 
-# ---------------------------------------------------------------- 4. identificación del péndulo
+# ---------------------------------------------------------------- 4. pendulum identification
 def fig_id_pend():
     from params import W0, C_VISC, FC, B
     a = load_raw("logs/pend_free_1.csv")
@@ -221,7 +223,7 @@ def fig_swing():
     save(fig, "swing.pdf")
 
 
-# ---------------------------------------------------------------- 6. simulación nominal
+# ---------------------------------------------------------------- 6. nominal simulation
 def fig_sim():
     import sim
     from ctrl import Gains
@@ -248,7 +250,7 @@ def fig_sim():
     save(fig, "sim_nominal.pdf")
 
 
-# ---------------------------------------------------------------- 7. primeras pruebas completas
+# ---------------------------------------------------------------- 7. first full runs
 def spectrum(acc, fs=500):
     f = np.fft.rfftfreq(len(acc), 1 / fs)
     A = np.abs(np.fft.rfft((acc - acc.mean()) * np.hanning(len(acc)))) * 2 / len(acc) * 2
@@ -291,7 +293,7 @@ def fig_full12():
     save(fig, "full12.pdf")
 
 
-# ---------------------------------------------------------------- 8. barrido de frecuencia
+# ---------------------------------------------------------------- 8. frequency sweep
 def fig_sweep():
     from params import W0, C_VISC, B, FR_RES, ZR_RES
     d = list(csv.DictReader(open("logs/sweep_1.csv")))
@@ -336,7 +338,7 @@ def fig_sweep():
     save(fig, "sweep.pdf")
 
 
-# ---------------------------------------------------------------- 9. comparación de compensadores (resultados de robust.py / mc_res.py)
+# ---------------------------------------------------------------- 9. compensator comparison (results of robust.py / mc_res.py)
 def fig_robust():
     rows = [("actual (R=0,2)", 21, 8.09, 7.05), ("R = 0,5", 21, 7.57, 0.26), ("R = 1", 22, 7.37, 0.23),
             ("R = 2", 22, 7.05, 0.19), ("paso bajo 8 Hz", 21, 7.26, 6.91), ("paso bajo 6 Hz", 12, 6.97, 6.86),
@@ -359,7 +361,7 @@ def fig_robust():
     save(fig, "robust.pdf")
 
 
-# ---------------------------------------------------------------- 10. notch: respuesta y efecto en la maqueta
+# ---------------------------------------------------------------- 10. notch: response and effect on the rig
 def fig_notch():
     import design
     b, a = signal.iirnotch(design.NOTCH_F, design.NOTCH_Q, fs=1000)
@@ -401,7 +403,7 @@ def fig_full23_time():
     save(fig, "full23_time.pdf")
 
 
-# ---------------------------------------------------------------- 11. tras la captura
+# ---------------------------------------------------------------- 11. after the catch
 def fig_catch():
     fig, ax = plt.subplots(1, 2, figsize=(W1, 2.5))
     for fn, c, lab in [("logs/full_3.csv", C2, "full_3: LQR suave"), ("logs/full_5.csv", C1, "full_5: rígido → suave en 1 s"),
@@ -423,7 +425,7 @@ def fig_catch():
     save(fig, "catch.pdf")
 
 
-# ---------------------------------------------------------------- 12. rozamiento estático
+# ---------------------------------------------------------------- 12. static friction
 def fig_stiction():
     d = np.array([0.04, 0.05, 0.06, 0.07, 0.08, 0.09, 0.10, 0.12])
     pos = np.array([1, 3, 4, 55, 85, 117, 141, 206])
@@ -439,7 +441,7 @@ def fig_stiction():
     save(fig, "stiction.pdf")
 
 
-# ---------------------------------------------------------------- 13. resultado final
+# ---------------------------------------------------------------- 13. final result
 def fig_final():
     t, x, phi, th, acc, u, st = load_run("logs/full_video_3.csv")
     fig, ax = plt.subplots(4, 1, figsize=(W1, 5.4), sharex=True)
@@ -464,7 +466,7 @@ def fig_final():
     save(fig, "final.pdf")
 
 
-# ---------------------------------------------------------------- 14. evolución
+# ---------------------------------------------------------------- 14. evolution
 def fig_evolution():
     names = ["full_1", "full_2", "full_3", "full_video_3"]
     lab = ["1", "2", "3", "F"]
@@ -491,7 +493,7 @@ def fig_evolution():
     save(fig, "evolution.pdf")
 
 
-# ---------------------------------------------------------------- 15. ganancias tras la captura (simulación)
+# ---------------------------------------------------------------- 15. gains after the catch (simulation)
 def fig_sched():
     rows = [("sin cambio", 8.3, 13.4, 19.0), ("$q_x$=600, $q_v$=20\n1 s", 7.0, 11.3, 16.2), ("$q_x$=600, $q_v$=20\n0,5 s", 7.4, 11.9, 16.4),
             ("$q_x$=2000, $q_v$=50\n1 s", 6.5, 10.4, 15.6), ("$q_x$=2000, $q_v$=50\nR=0,3, 1 s", 6.1, 10.1, 15.1)]
@@ -511,28 +513,28 @@ def fig_sched():
 
 
 
-# ================================================================ comparativas simulación / maqueta
+# ================================================================ simulation vs. rig comparisons
 def _gains(cfg):
-    """Configuraciones del controlador usadas en cada prueba de la maqueta."""
+    """Controller configurations used in each rig test."""
     import design
     from ctrl import Gains
     from params import K_CART
     import numpy as _np
     q0, r0, qi0 = design.Q, design.R, design.QI
     try:
-        if cfg == "full_1":      # R = 0,05, sin integral, kv = 10/K, sin notch
+        if cfg == "full_1":      # R = 0.05, no integral, kv = 10/K, no notch
             design.R = _np.array([[0.05]])
             k = tuple(design.lqr(integral=0)[0])
             return Gains(k=k, kv=10 / K_CART, afilt=(), k2=(), brk_on=0)
-        if cfg == "full_2":      # R = 0,2, integral, kv = 3/K, sin notch
+        if cfg == "full_2":      # R = 0.2, integral, kv = 3/K, no notch
             design.R = _np.array([[0.2]])
             k = tuple(design.lqr()[0])
             return Gains(k=k, afilt=(), k2=(), brk_on=0)
-        if cfg == "full_3":      # R = 1 + notch, sin ganancias de captura
+        if cfg == "full_3":      # R = 1 + notch, no post-catch gains
             return Gains(k2=(), brk_on=0)
-        if cfg == "final":       # full_video_3: ganancias rígidas tras la captura, sin frenado
+        if cfg == "final":       # full_video_3: stiff gains after the catch, no brake
             return Gains(brk_on=0)
-        return Gains()           # actual (con frenado)
+        return Gains()           # current (with brake)
     finally:
         design.Q, design.R, design.QI = q0, r0, qi0
 
@@ -561,11 +563,11 @@ def fig_cmp_swing():
         ax[1, j].plot(t[m], x[m] * 100, color=C1, lw=0.9)
         ax[1, j].plot(ts, lg[:, 1] * 100, color=C2, lw=0.9, ls="--")
         ax[1, j].set_xlabel("t [s]")
-        # amplitudes de régimen
+        # steady-state amplitudes
         s = t > 4
         ss = ts > 4
-        print(f"     swing {ref}: amplitud maqueta {from_down(th[s]).max():.1f}, sim {from_down(lg[ss, 3]).max():.1f}; "
-              f"x maqueta [{x[m].min()*100:.1f}, {x[m].max()*100:.1f}] sim [{lg[:,1].min()*100:.1f}, {lg[:,1].max()*100:.1f}] cm")
+        print(f"     swing {ref}: amplitude rig {from_down(th[s]).max():.1f}, sim {from_down(lg[ss, 3]).max():.1f}; "
+              f"x rig [{x[m].min()*100:.1f}, {x[m].max()*100:.1f}] sim [{lg[:,1].min()*100:.1f}, {lg[:,1].max()*100:.1f}] cm")
     ax[0, 0].set_ylabel("ángulo desde abajo [°]")
     ax[1, 0].set_ylabel("$x$ [cm]")
     ax[0, 0].legend(loc="lower right", fontsize=7)
@@ -595,7 +597,7 @@ def fig_cmp_full():
     for a_ in ax:
         a_.axvline(tr, color=C1, lw=0.6, ls=":")
         a_.axvline(tsim, color=C2, lw=0.6, ls=":")
-    print(f"     completa: captura maqueta {tr:.3f} s, simulación {tsim:.3f} s")
+    print(f"     full run: catch rig {tr:.3f} s, simulation {tsim:.3f} s")
     fig.tight_layout()
     save(fig, "cmp_full.pdf")
 
@@ -610,11 +612,11 @@ def fig_cmp_vib():
         for err, c, lab in [({}, C2, "sim. nominal"), (dict(zr=0.7), C4, "sim. $\\zeta_r\\times0,7$")]:
             lg = _sim(cfg, 25, err=err)
             s = (lg[:, 7] == 2) & (lg[:, 0] > 8)
-            a_s = lg[s, 5][::2]                      # a 500 Hz, como el registro
+            a_s = lg[s, 5][::2]                      # at 500 Hz, like the log
             fs_, As = spectrum(a_s)
             ax[j].plot(fs_, As, color=c, lw=0.9, ls="--", label=f"{lab}: desv. {a_s.std():.2f} m/s²")
-            print(f"     vib {cfg} {lab}: pico {fs_[np.argmax(As)]:.1f} Hz, std {a_s.std():.2f}")
-        print(f"     vib {cfg} maqueta: pico {f[np.argmax(A)]:.1f} Hz, std {acc.std():.2f}")
+            print(f"     vib {cfg} {lab}: peak {fs_[np.argmax(As)]:.1f} Hz, std {a_s.std():.2f}")
+        print(f"     vib {cfg} rig: peak {f[np.argmax(A)]:.1f} Hz, std {acc.std():.2f}")
         ax[j].set_xlim(0, 25)
         ax[j].set_xlabel("f [Hz]")
         ax[j].set_title(tit, fontsize=8)
@@ -660,12 +662,12 @@ if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "cmp":
         fn()
 
 
-# ================================================================ rechazo de perturbaciones
-ST_COL = {10: C3, 12: C2, 9: C1}       # equilibrio, frenado, swing-up (códigos del log)
+# ================================================================ disturbance rejection
+ST_COL = {10: C3, 12: C2, 9: C1}       # balance, brake, swing-up (log state codes)
 
 
 def _shade_states(ax, t, st):
-    """Sombrea los tramos de frenado (naranja) y swing-up (azul) tras la primera captura."""
+    """Shades the brake (orange) and swing-up (blue) intervals after the first catch."""
     i = np.r_[0, np.where(np.diff(st) != 0)[0] + 1, len(st)]
     first = np.argmax(st == 10)
     for a, b in zip(i[:-1], i[1:]):
@@ -675,7 +677,7 @@ def _shade_states(ax, t, st):
 
 
 def fig_push_gains():
-    """Empujón máximo que se aguanta sin caer, endureciendo el LQR (datos de tools/sim/dist_eval)."""
+    """Largest push held without falling when stiffening the LQR (results of push_eval.max_dw with each gain set)."""
     rows = [("actual\n$R=1$", 3.25, 3.00, 0.24), ("rígidas al\ndetectar el golpe", 3.25, 3.00, 5.46),
             ("LQR\n$R=0,2$", 3.25, 3.25, 5.57), ("LQR\n$R=0,05$", 3.50, 3.25, 5.92), ("LQR\n$R=0,01$", 4.00, 2.50, 6.34)]
     x = np.arange(len(rows))
@@ -693,7 +695,7 @@ def fig_push_gains():
 
 
 def fig_push_sim():
-    """Empujón de 6 rad/s en simulación nominal, sin y con frenado."""
+    """6 rad/s push in the nominal simulation, with and without brake."""
     from ctrl import Gains
     import sim
     fig, ax = plt.subplots(3, 1, figsize=(W1, 4.2), sharex=True)
@@ -723,14 +725,14 @@ def _push_row(args):
     lg, _ = sim.run(17, gains=Gains(brk_on=brk), err=err, seed=seed, delay_ticks=1, noise_cnt=1, push=(8.0, dw, 0.03))
     st = lg[:, 7]; a = lg[:, 0] >= 8.0
     if np.any(st[a] == FAULT):
-        return 0                       # corte por posición
+        return 0                       # position cut-off
     if np.all(st[a] == BALANCE):
-        return 2                       # lo aguanta sin caer
-    return 1 if st[-1] == BALANCE else 0   # cae y se recupera
+        return 2                       # held without falling
+    return 1 if st[-1] == BALANCE else 0   # falls and recovers
 
 
 def fig_push_map():
-    """Resultado de empujones de 1 a 12 rad/s: planta nominal y 10 plantas perturbadas."""
+    """Outcome of pushes from 1 to 12 rad/s: nominal plant and 10 perturbed plants."""
     from multiprocessing import Pool
     from matplotlib.colors import ListedColormap
     dws = np.arange(1.0, 12.01, 0.5)
@@ -751,7 +753,7 @@ def fig_push_map():
             ax[j].grid(False)
             ax[j].set_title(("sin frenado" if not brk else "con frenado") + f": {np.sum(M == 0)} cortes de {M.size}")
             ax[j].set_xlabel("empujón $\\Delta\\omega$ [rad/s]")
-            print(f"     brk={brk}: aguanta {np.sum(M == 2)}, recupera {np.sum(M == 1)}, corte {np.sum(M == 0)}")
+            print(f"     brk={brk}: held {np.sum(M == 2)}, recovered {np.sum(M == 1)}, cut-off {np.sum(M == 0)}")
     ax[0].set_yticks(range(len(plants))); ax[0].set_yticklabels(["nominal"] + [f"P{k + 1}" for k in range(10)], fontsize=7)
     ax[0].invert_yaxis()
     from matplotlib.patches import Patch
@@ -762,7 +764,7 @@ def fig_push_map():
 
 
 def fig_push_hw():
-    """Prueba con empujones a mano en la maqueta (full_video_4)."""
+    """Rig test with hand pushes (full_video_4)."""
     t, x, phi, th, acc, u, st = load_run("logs/full_video_4.csv")
     fig, ax = plt.subplots(3, 1, figsize=(W1, 4.6), sharex=True)
     ax[0].plot(t, np.degrees(th), color=C1, lw=0.8)
@@ -783,7 +785,7 @@ def fig_push_hw():
 
 
 def push_events(fn="logs/full_video_4.csv"):
-    """Tabla de las caídas de una prueba: motivo, posición, velocidad y tiempo de recuperación."""
+    """Table of the falls in a test: trigger, position, speed and recovery time."""
     t, x, phi, th, acc, u, st = load_run(fn)
     v = np.gradient(x, t)
     i = np.where((st[1:] == 12) & (st[:-1] == 10))[0] + 1
@@ -791,16 +793,16 @@ def push_events(fn="logs/full_video_4.csv"):
     for k in i:
         j = k + np.argmax(st[k:] == 10)
         ev.append(dict(t=t[k], th=np.degrees(th[k]), x=x[k] * 100, v=v[k], dt=t[j] - t[k],
-                       xmax=np.abs(x[k:j + 300]).max() * 100, why="ángulo" if abs(th[k]) > math.radians(39) else "posición"))
+                       xmax=np.abs(x[k:j + 300]).max() * 100, why="angle" if abs(th[k]) > math.radians(39) else "position"))
     return ev
 
 
 def fig_push_zoom():
-    """Una recuperación en detalle: maqueta frente a simulación, alineadas en la entrada al frenado."""
+    """One recovery in detail: rig vs. simulation, aligned at the brake entry."""
     from ctrl import Gains
     import sim
     t, x, phi, th, acc, u, st = load_run("logs/full_video_4.csv")
-    ev = [e for e in push_events() if e["why"] == "ángulo"]
+    ev = [e for e in push_events() if e["why"] == "angle"]
     e = ev[1]
     k0 = np.argmin(np.abs(t - e["t"]))
     sgn = np.sign(e["th"])
@@ -831,11 +833,11 @@ if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "push":
     for fn in [fig_push_gains, fig_push_sim, fig_push_map, fig_push_hw, fig_push_zoom]:
         fn()
     for e in push_events():
-        print("    t {t:5.2f}  {why:<8} theta {th:6.1f}  x {x:6.1f} cm  v {v:5.2f} m/s  recup {dt:4.2f} s  x máx {xmax:5.1f}".format(**e))
+        print("    t {t:5.2f}  {why:<8} theta {th:6.1f}  x {x:6.1f} cm  v {v:5.2f} m/s  recovery {dt:4.2f} s  max x {xmax:5.1f}".format(**e))
 
 
 if __name__ == "__main__" and len(sys.argv) == 1:
-    print("figuras en", OUT)
+    print("figures in", OUT)
     for fn in [fig_homing, fig_travel, fig_id_cart, fig_id_pend, fig_swing, fig_sim, fig_full12, fig_sweep, fig_robust,
                fig_notch, fig_full23_time, fig_catch, fig_stiction, fig_final, fig_evolution, fig_sched]:
         fn()

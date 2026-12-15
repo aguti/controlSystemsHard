@@ -20,4 +20,4 @@ with Pool(11) as p:
         for d in (2, 9, 14):
             r=p.map(one, [(R,3,d,i) for i in range(60)])
             ok=[x for x in r if x[0]]
-            print(f"R={R:<4} kv*K=3 retardo={d:2d} ms: {len(ok)}/60 | xmax peor {max(x[2] for x in ok)*100:.1f} cm | a pico-pico mediana {np.median([x[3] for x in ok]):.1f} m/s² | th {np.mean([x[4] for x in ok]):.2f} deg RMS | x {np.mean([x[5] for x in ok]):.1f} mm RMS", flush=True)
+            print(f"R={R:<4} kv*K=3 delay={d:2d} ms: {len(ok)}/60 | worst xmax {max(x[2] for x in ok)*100:.1f} cm | a peak-to-peak median {np.median([x[3] for x in ok]):.1f} m/s² | th {np.mean([x[4] for x in ok]):.2f} deg RMS | x {np.mean([x[5] for x in ok]):.1f} mm RMS", flush=True)

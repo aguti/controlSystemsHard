@@ -9,14 +9,14 @@ volatile pgains_t g_pg;
 
 static pstate_t state;
 static uint32_t t_state;
-static float xh, vh, ph, wh;          /* observadores: x (m), v (m/s), phi (rad), omega (rad/s) */
-static float vref;                    /* lazo interno, cuentas/s */
+static float xh, vh, ph, wh;          /* observers: x (m), v (m/s), phi (rad), omega (rad/s) */
+static float vref;                    /* inner loop, counts/s */
 static float a_prev, a_cmd, energy, e_adapt, w_last, th_cur;
 static uint8_t fault_reason;
-static float xi;                      /* integral de x en equilibrio (m·s) */
-static float nz0, nz1;                /* estado del notch (biquad DF2T) */
+static float xi;                      /* integral of x while balancing (m*s) */
+static float nz0, nz1;                /* notch state (DF2T biquad) */
 
-static void notch_reset(float y)      /* régimen permanente con entrada constante y (ganancia DC = 1) */
+static void notch_reset(float y)      /* steady state for a constant input y (DC gain = 1) */
 {
     nz1 = PG_NB2 * y - PG_NA2 * y;
     nz0 = PG_NB1 * y - PG_NA1 * y + nz1;
@@ -65,13 +65,13 @@ void pend_reset(int32_t xc, int32_t pc)
 static void observe(int32_t xc, int32_t pc)
 {
     const float ts = PG_TS, a = a_prev;
-    /* carro: doble integrador con la aceleración pedida como entrada */
+    /* cart: double integrator driven by the requested acceleration */
     float xp = xh + ts * vh + 0.5f * ts * ts * a;
     float vp = vh + ts * a;
     float e = (float)xc / PG_CNT_PER_M - xp;
     xh = xp + PG_LX1 * e;
     vh = vp + PG_LX2 * e;
-    /* péndulo: modelo no lineal como predictor */
+    /* pendulum: nonlinear model as predictor */
     float alpha = -PG_W0 * PG_W0 * sinf(ph) - PG_C_VISC * wh - PG_B * a * cosf(ph);
     float pp = ph + ts * wh + 0.5f * ts * ts * alpha;
     float wp = wh + ts * alpha;
@@ -84,8 +84,8 @@ static float swing(float th, float w)
 {
     const volatile pgains_t *g = &g_pg;
     float a;
-    energy = 0.5f * w * w + PG_W0 * PG_W0 * (cosf(th) - 1.0f);   /* 0 arriba, -2 w0^2 abajo */
-    /* energía objetivo adaptativa: si se da la vuelta en la mitad superior sin capturarse, sube */
+    energy = 0.5f * w * w + PG_W0 * PG_W0 * (cosf(th) - 1.0f);   /* 0 upright, -2 w0^2 hanging */
+    /* adaptive energy target: raised if the rod turns back in the upper half without being caught */
     if (w * w_last < 0.0f && fabsf(th) < 0.5f * PI_F) {
         e_adapt += g->e_step;
         if (e_adapt > g->e_max) e_adapt = g->e_max;
@@ -93,12 +93,12 @@ static float swing(float th, float w)
     w_last = w;
     float e_ref = e_adapt * 2.0f * PG_W0 * PG_W0;
     if (t_state < g->kick_ms && fabsf(w) < 0.5f) {
-        a = g->kick_a;                                   /* empujón inicial desde el reposo */
+        a = g->kick_a;                                   /* initial kick from rest */
     } else {
-        a = g->ke * (e_ref - energy) * PG_B * w * cosf(th);   /* dE/dt = w (b a cos th - roz.) */
+        a = g->ke * (e_ref - energy) * PG_B * w * cosf(th);   /* dE/dt = w (b a cos th - friction) */
         a = satf(a, g->a_swing);
     }
-    a += -g->kpx_sw * xh - g->kdx_sw * vh;               /* centrado del carro */
+    a += -g->kpx_sw * xh - g->kdx_sw * vh;               /* cart centering */
     if ((xh > g->x_soft && a > 0.0f) || (xh < -g->x_soft && a < 0.0f))
         a = -g->kpx_sw * 3.0f * (xh - copysignf(g->x_soft, xh)) - g->kdx_sw * vh;
     return satf(a, g->a_swing);
@@ -107,10 +107,10 @@ static float swing(float th, float w)
 static float balance(float th, float w)
 {
     const volatile pgains_t *g = &g_pg;
-    xi = satf(xi + PG_TS * xh, g->xi_max);       /* integral de x: compensa el error del cero del ángulo */
+    xi = satf(xi + PG_TS * xh, g->xi_max);       /* integral of x: compensates the angle zero error */
     float k[5];
     for (int i = 0; i < 5; i++) k[i] = g->k[i];
-    if (t_state < g->k2_ms) {            /* tras la captura: rígidas -> nominales */
+    if (t_state < g->k2_ms) {            /* after the catch: stiff -> nominal gains */
         float f = (float)t_state / (float)g->k2_ms;
         for (int i = 0; i < 5; i++) k[i] = f * g->k[i] + (1.0f - f) * g->k2[i];
     }
@@ -118,7 +118,7 @@ static float balance(float th, float w)
     return satf(a, g->a_bal);
 }
 
-/* Lazo interno: aceleración pedida -> duty, con el modelo del carro invertido + realimentación de v */
+/* Inner loop: requested acceleration -> duty, by inverting the cart model + velocity feedback */
 static float accel_to_duty(float a)
 {
     float ac = a * PG_CNT_PER_M;
@@ -127,7 +127,7 @@ static float accel_to_duty(float a)
     float ufc;
     if (g_pg.fc_mode == 0) {
         ufc = PG_U0_CART * tanhf(vref / 100.0f);
-    } else {   /* consciente del estático: rozamiento dinámico (Stribeck) + pico estático cerca de v = 0 */
+    } else {   /* stiction-aware: kinetic friction (Stribeck) + static peak near v = 0 */
         float av = fabsf(vmeas);
         float uf = PG_U0_CART - (PG_U0_CART - PG_UK0_CART) * expf(-av / PG_VS_CART)
                  + (PG_US_CART - PG_UK0_CART) * expf(-av / g_pg.fc_vst);
@@ -136,7 +136,7 @@ static float accel_to_duty(float a)
     float u = (PG_TAU_CART * ac + vref) / PG_K_CART + ufc + g_pg.kv * (vref - vmeas);
     if (state == PS_BALANCE && g_pg.dith_a > 0.0f)
         u += ((t_state / g_pg.dith_ms) & 1u) ? g_pg.dith_a : -g_pg.dith_a;
-    if (fabsf(u) > g_pg.umax) {          /* anti-windup: la referencia sigue a la medida */
+    if (fabsf(u) > g_pg.umax) {          /* anti-windup: the reference tracks the measurement */
         u = satf(u, g_pg.umax);
         vref = vmeas;
     }
@@ -152,7 +152,7 @@ float pend_step(int32_t xc, int32_t pc)
     th_cur = th;
     t_state++;
 
-    /* punto donde se pararía el carro frenando con a_stop */
+    /* point where the cart would stop when braking at a_stop */
     float x_pred = xh + vh * fabsf(vh) / (2.0f * g->a_stop);
     if (state != PS_FAULT && fabsf(xh) > g->x_fault) { state = PS_FAULT; fault_reason = 1; }
     if (state == PS_SWING) {
@@ -181,8 +181,8 @@ float pend_step(int32_t xc, int32_t pc)
     return u;
 }
 
-/* Identificación: sigue una aceleración dada (m/s^2) con el lazo interno, más un centrado suave
- * del carro (sólo actúa a baja frecuencia). Usa los mismos observadores que el control. */
+/* Identification: tracks a given acceleration (m/s^2) with the inner loop, plus a gentle cart
+ * centering (acts at low frequency only). Uses the same observers as the controller. */
 float pend_accel_step(int32_t xc, int32_t pc, float a, float kp, float kd)
 {
     observe(xc, pc);
@@ -231,9 +231,9 @@ int pend_param_set(const char *n, float v)
     else if (!strcmp(n, "xsoft")) g->x_soft = v;
     else if (!strcmp(n, "kick")) g->kick_a = v;
     else if (!strcmp(n, "kickms")) g->kick_ms = (uint32_t)v;
-    else if (!strcmp(n, "thcatch")) g->th_catch = v * PI_F / 180.0f;   /* en grados */
+    else if (!strcmp(n, "thcatch")) g->th_catch = v * PI_F / 180.0f;   /* in degrees */
     else if (!strcmp(n, "wcatch")) g->w_catch = v;
-    else if (!strcmp(n, "thlost")) g->th_lost = v * PI_F / 180.0f;     /* en grados */
+    else if (!strcmp(n, "thlost")) g->th_lost = v * PI_F / 180.0f;     /* in degrees */
     else if (!strcmp(n, "abal")) g->a_bal = v;
     else if (!strcmp(n, "xfault") && v > 0.0f && v < 0.21f) g->x_fault = v;
     else if (!strcmp(n, "brk")) g->brk_on = v != 0.0f;

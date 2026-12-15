@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Ajusta R(s) = wr^2 / (s^2 + 2 zr wr s + wr^2) * exp(-s td) al cociente medido / modelo rígido
-(phi/a_real del barrido) en 2-16 Hz. R modela la elasticidad entre el motor (donde se mide x) y el pivote."""
+"""Fits R(s) = wr^2 / (s^2 + 2 zr wr s + wr^2) * exp(-s td) to the ratio measured / rigid model
+(phi/a_real from the sweep) in 2-16 Hz. R models the compliance between the motor (where x is measured) and the pivot."""
 import csv, math, sys
 import numpy as np
 from scipy.optimize import least_squares
@@ -21,7 +21,7 @@ def res(p):
     return np.concatenate([e.real, np.angle(np.exp(1j * e.imag))])
 r = least_squares(res, [2 * np.pi * 15, 0.2, 0.002], bounds=([2 * np.pi * 5, 0.01, 0], [2 * np.pi * 40, 1.5, 0.02]))
 wr, zr, td = r.x
-print(f"resonancia: fr = {wr/2/np.pi:.2f} Hz, zeta = {zr:.3f}, retardo extra = {td*1000:.2f} ms")
+print(f"resonance: fr = {wr/2/np.pi:.2f} Hz, zeta = {zr:.3f}, extra delay = {td*1000:.2f} ms")
 for ff, rm, rf in zip(f[m], Rm, R(r.x, f[m])):
-    print(f"  {ff:5.1f} Hz  medido |R|={abs(rm):5.2f} fase={math.degrees(np.angle(rm)):7.1f}   ajuste |R|={abs(rf):5.2f} fase={math.degrees(np.angle(rf)):7.1f}")
+    print(f"  {ff:5.1f} Hz  measured |R|={abs(rm):5.2f} phase={math.degrees(np.angle(rm)):7.1f}   fit |R|={abs(rf):5.2f} phase={math.degrees(np.angle(rf)):7.1f}")
 np.save('logs/resonance.npy', r.x)

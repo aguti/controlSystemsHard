@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rechazo de perturbaciones: máximo empujón recuperable (salto de velocidad angular de la varilla)."""
+"""Disturbance rejection: largest push held in balance (step in the rod angular velocity)."""
 import math, sys
 import numpy as np
 from multiprocessing import Pool
@@ -34,7 +34,7 @@ if __name__ == "__main__":
     with Pool(12) as p:
         res = max_dw(Gains, p)
         for sgn, (best, r) in res.items():
-            print(f"signo {sgn:+d}: máx. dw recuperable {best:.2f} rad/s")
+            print(f"sign {sgn:+d}: max. dw held {best:.2f} rad/s")
             for dw, (ok, thm, xm) in zip(DWS, r):
                 if dw > best + 1: break
-                print(f"   dw {dw:4.2f}: {'OK ' if ok else 'FAL'} theta máx {thm:5.1f}°, x máx {xm:5.1f} cm")
+                print(f"   dw {dw:4.2f}: {'OK  ' if ok else 'FAIL'} max theta {thm:5.1f}°, max x {xm:5.1f} cm")

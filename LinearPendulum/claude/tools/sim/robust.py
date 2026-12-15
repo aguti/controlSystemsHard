@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evalúa configuraciones del control en una malla de plantas con resonancia (robustez)."""
+"""Evaluates controller configurations on a grid of plants with resonance (robustness)."""
 import itertools, math, sys
 import numpy as np
 from multiprocessing import Pool
@@ -44,13 +44,13 @@ def evaluate(cfg, pool):
     return len(ok), worst, np.median([x[0] for x in ok]) if ok else float('nan'), np.median([x[2] for x in ok]) if ok else float('nan')
 
 CFGS = [
-    dict(name='actual'),
+    dict(name='current'),
     dict(name='R=0.5', R=0.5), dict(name='R=1', R=1.0), dict(name='R=2', R=2.0),
     dict(name='LP 8Hz', lp=8), dict(name='LP 6Hz', lp=6), dict(name='LP 4Hz', lp=4),
     dict(name='notch 14.5 Q2', notch=14.5, nq=2), dict(name='notch 13 Q1', notch=13, nq=1),
     dict(name='R=1 + LP 6', R=1.0, lp=6), dict(name='R=1 + notch13', R=1.0, notch=13, nq=1),
     dict(name='R=2 + LP 6', R=2.0, lp=6), dict(name='R=1 obs10Hz', R=1.0, wop=10),
-    dict(name='Qw alto', Q=(60, 4, 30, 5), R=1.0),
+    dict(name='high Qw', Q=(60, 4, 30, 5), R=1.0),
 ]
 if __name__ == '__main__':
     sel = sys.argv[1:] 
@@ -58,4 +58,4 @@ if __name__ == '__main__':
         for c in CFGS:
             if sel and c['name'] not in sel: continue
             n, w, m, xs = evaluate(c, p)
-            print(f"{c['name']:<18} equilibra {n:2d}/{len(GRID)} | a std peor {w:5.2f}  mediana {m:5.2f} m/s² | x std mediana {xs:4.1f} mm", flush=True)
+            print(f"{c['name']:<18} balances {n:2d}/{len(GRID)} | a std worst {w:5.2f}  median {m:5.2f} m/s² | x std median {xs:4.1f} mm", flush=True)

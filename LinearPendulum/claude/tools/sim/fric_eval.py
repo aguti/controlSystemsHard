@@ -25,4 +25,4 @@ with Pool(12) as p:
         r=p.map(one,[(name,e,i) for i,e in enumerate(PLANTS)])
         ok=[x for x in r if x]
         A=np.array(ok)
-        print(f"{name:<22} {len(ok)}/{len(PLANTS)} | x std media {A[:,0].mean():5.1f} peor {A[:,0].max():5.1f} mm | x p-p peor {A[:,1].max():5.1f} | th std {A[:,2].mean():.2f} | a std {A[:,3].mean():.2f} peor {A[:,3].max():.2f} | duty std {A[:,4].mean():.3f} | pegado {A[:,5].mean()*100:3.0f}%", flush=True)
+        print(f"{name:<22} {len(ok)}/{len(PLANTS)} | x std mean {A[:,0].mean():5.1f} worst {A[:,0].max():5.1f} mm | x p-p worst {A[:,1].max():5.1f} | th std {A[:,2].mean():.2f} | a std {A[:,3].mean():.2f} worst {A[:,3].max():.2f} | duty std {A[:,4].mean():.3f} | stuck {A[:,5].mean()*100:3.0f}%", flush=True)
