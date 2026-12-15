@@ -515,7 +515,7 @@ void control_tick(void)
 
     uint8_t st4 = (mode == MODE_OHOME) ? (uint8_t)ohs : (uint8_t)hs;
     if (mode == MODE_RUN && rph == R_SETTLE) st4 = 8;
-    if (mode == MODE_RUN && rph == R_CTRL) st4 = (uint8_t)(8 + pend_state());   /* 9 swing, 10 equilibrio, 11 fallo */
+    if (mode == MODE_RUN && rph == R_CTRL) st4 = (uint8_t)(8 + pend_state());   /* 9 swing, 10 equilibrio, 11 fallo, 12 frenado */
     uint8_t fl = (limit_pressed(0) ? 1u : 0u) | (limit_pressed(1) ? 2u : 0u) | (uint8_t)(st4 << 4);
     if (mode != MODE_IDLE) push_sample(pos, vref, ua, fl);
     if (t_ms % 500u == 0) HAL_GPIO_TogglePin(LED_PORT, LED_PIN);

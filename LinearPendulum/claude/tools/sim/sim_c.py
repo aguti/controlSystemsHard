@@ -39,3 +39,15 @@ d = np.abs(ref - c_log)
 print("Python:", sim.summary(ref))
 print("C     :", sim.summary(c_log))
 print("máx. diferencia: theta %.2e rad, x %.2e m, duty %.2e, estado %d" % (d[:, 3].max(), d[:, 1].max(), d[:, 6].max(), d[:, 7].max()))
+
+# empujón grande: equilibrio -> frenado -> swing-up -> equilibrio
+PUSH = dict(push=(8.0, 6.0, 0.03), stribeck=False)
+sim.Controller = ctrl.Controller
+ref, _ = sim.run(17, **PUSH)
+sim.Controller = CController
+c_log, _ = sim.run(17, **PUSH)
+def seq(lg):
+    st = lg[:, 7]; i = np.r_[0, np.where(np.diff(st) != 0)[0] + 1]
+    return [(int(st[j]), round(lg[j, 0], 3)) for j in i]
+print("empujón Python:", seq(ref))
+print("empujón C     :", seq(c_log))

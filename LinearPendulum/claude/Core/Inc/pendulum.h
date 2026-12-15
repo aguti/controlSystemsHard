@@ -9,7 +9,7 @@
  * theta = phi - pi envuelto a (-pi, pi], 0 = arriba.
  */
 
-typedef enum { PS_SWING = 1, PS_BALANCE = 2, PS_FAULT = 3 } pstate_t;
+typedef enum { PS_SWING = 1, PS_BALANCE = 2, PS_FAULT = 3, PS_BRAKE = 4 } pstate_t;
 
 typedef struct {
     float k[5];
@@ -24,6 +24,10 @@ typedef struct {
     float ke, e_ref, e_step, e_max, a_swing, kpx_sw, kdx_sw, x_soft, kick_a;
     uint32_t kick_ms;
     float th_catch, w_catch, th_lost, a_bal, x_fault;
+    /* recuperación: si el carro no podría pararse antes de x_stop, se frena (PS_BRAKE) y se vuelve
+     * al swing-up; sólo se captura si el punto de parada previsto está dentro de x_catch */
+    int   brk_on;
+    float x_stop, a_stop, a_brk, k_brk, v_brk_end, x_catch;
 } pgains_t;
 
 extern volatile pgains_t g_pg;

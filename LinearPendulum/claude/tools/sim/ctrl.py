@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from params import CNT_PER_M, RAD_PER_CNT, TS, K_CART, TAU_CART, U0_CART, W0, C_VISC, B, US_CART, UK0_CART, VS_CART
 
 # estados de la máquina
-SWING, BALANCE, FAULT = 1, 2, 3
+SWING, BALANCE, FAULT, BRAKE = 1, 2, 3, 4
 
 
 class Biquads:
@@ -103,6 +103,15 @@ class Gains:
     a_bal: float = 10.0                 # aceleración máxima en equilibrio
     # seguridad
     x_fault: float = 0.19               # |x| máx. (los finales están en 0,2175)
+    # recuperación: si en equilibrio el carro no podría pararse antes de x_stop, se renuncia al equilibrio,
+    # se frena el carro (BRAKE) y se vuelve al swing-up. brk_on = 0 lo desactiva (comportamiento anterior).
+    brk_on: int = 1
+    x_stop: float = 0.18                # punto de parada previsto máximo (m)
+    a_stop: float = 6.0                 # deceleración supuesta para la previsión (m/s^2), conservadora
+    a_brk: float = 10.0                 # deceleración pedida al frenar
+    k_brk: float = 30.0                 # a = -k_brk v (saturada a a_brk)
+    v_brk_end: float = 0.05             # fin del frenado (m/s)
+    x_catch: float = 0.14               # con brk_on, sólo se captura si el punto de parada previsto |x_pred| < x_catch
 
 
 @dataclass
@@ -216,8 +225,9 @@ class Controller:
 
         if abs(self.xh) > g.x_fault:
             self.state = FAULT
+        x_pred = self.xh + self.vh * abs(self.vh) / (2 * g.a_stop)
         if self.state == SWING:
-            if abs(th) < g.th_catch and abs(w) < g.w_catch:
+            if abs(th) < g.th_catch and abs(w) < g.w_catch and (not g.brk_on or abs(x_pred) < g.x_catch):
                 self.state, self.t_state = BALANCE, 0
                 self.n_catch += 1
                 self.xi = 0.0
@@ -225,7 +235,13 @@ class Controller:
                 if self.filt:
                     self.filt.reset(self.a_prev)
         elif self.state == BALANCE:
-            if abs(th) > g.th_lost:
+            if g.brk_on and (abs(x_pred) > g.x_stop or abs(th) > g.th_lost):
+                self.state, self.t_state = BRAKE, 0
+            elif abs(th) > g.th_lost:
+                self.state, self.t_state = SWING, 0
+                self.e_adapt, self.w_last = g.e_ref, 0.0
+        elif self.state == BRAKE:
+            if abs(self.vh) < g.v_brk_end:
                 self.state, self.t_state = SWING, 0
                 self.e_adapt, self.w_last = g.e_ref, 0.0
 
@@ -235,6 +251,8 @@ class Controller:
             a = self.balance(th, w)
             if self.filt:
                 a = sat(self.filt.step(a), g.a_bal)
+        elif self.state == BRAKE:
+            a = sat(-g.k_brk * self.vh, g.a_brk)
         else:
             self.a_cmd = self.u = 0.0
             self.a_prev = 0.0

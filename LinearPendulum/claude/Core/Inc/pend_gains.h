@@ -77,5 +77,12 @@
 #define PG_TH_LOST       0.69813f
 #define PG_A_BAL         10.000f
 #define PG_X_FAULT       0.1900f
+#define PG_BRK_ON        1
+#define PG_X_STOP        0.1800f
+#define PG_A_STOP        6.000f
+#define PG_A_BRK         10.000f
+#define PG_K_BRK         30.000f
+#define PG_V_BRK_END     0.0500f
+#define PG_X_CATCH       0.1400f
 
 #endif

@@ -47,6 +47,8 @@ void pend_gains_default(void)
     g_pg.x_soft = PG_X_SOFT; g_pg.kick_a = PG_KICK_A; g_pg.kick_ms = PG_KICK_MS;
     g_pg.th_catch = PG_TH_CATCH; g_pg.w_catch = PG_W_CATCH; g_pg.th_lost = PG_TH_LOST;
     g_pg.a_bal = PG_A_BAL; g_pg.x_fault = PG_X_FAULT;
+    g_pg.brk_on = PG_BRK_ON; g_pg.x_stop = PG_X_STOP; g_pg.a_stop = PG_A_STOP; g_pg.a_brk = PG_A_BRK;
+    g_pg.k_brk = PG_K_BRK; g_pg.v_brk_end = PG_V_BRK_END; g_pg.x_catch = PG_X_CATCH;
 }
 
 void pend_reset(int32_t xc, int32_t pc)
@@ -150,14 +152,19 @@ float pend_step(int32_t xc, int32_t pc)
     th_cur = th;
     t_state++;
 
+    /* punto donde se pararía el carro frenando con a_stop */
+    float x_pred = xh + vh * fabsf(vh) / (2.0f * g->a_stop);
     if (state != PS_FAULT && fabsf(xh) > g->x_fault) { state = PS_FAULT; fault_reason = 1; }
     if (state == PS_SWING) {
-        if (fabsf(th) < g->th_catch && fabsf(w) < g->w_catch) {
+        if (fabsf(th) < g->th_catch && fabsf(w) < g->w_catch && (!g->brk_on || fabsf(x_pred) < g->x_catch)) {
             state = PS_BALANCE; t_state = 0; xi = 0.0f;
             notch_reset(a_prev);
         }
     } else if (state == PS_BALANCE) {
-        if (fabsf(th) > g->th_lost) { state = PS_SWING; t_state = 0; e_adapt = g->e_ref; w_last = 0.0f; }
+        if (g->brk_on && (fabsf(x_pred) > g->x_stop || fabsf(th) > g->th_lost)) { state = PS_BRAKE; t_state = 0; }
+        else if (fabsf(th) > g->th_lost) { state = PS_SWING; t_state = 0; e_adapt = g->e_ref; w_last = 0.0f; }
+    } else if (state == PS_BRAKE) {
+        if (fabsf(vh) < g->v_brk_end) { state = PS_SWING; t_state = 0; e_adapt = g->e_ref; w_last = 0.0f; }
     }
 
     float a;
@@ -166,6 +173,7 @@ float pend_step(int32_t xc, int32_t pc)
         a = balance(th, w);
         if (g->notch_on) a = satf(notch_step(a), g->a_bal);
     }
+    else if (state == PS_BRAKE) a = satf(-g->k_brk * vh, g->a_brk);
     else { a_cmd = 0.0f; a_prev = 0.0f; return 0.0f; }
     a_cmd = a;
     float u = accel_to_duty(a);
@@ -228,6 +236,13 @@ int pend_param_set(const char *n, float v)
     else if (!strcmp(n, "thlost")) g->th_lost = v * PI_F / 180.0f;     /* en grados */
     else if (!strcmp(n, "abal")) g->a_bal = v;
     else if (!strcmp(n, "xfault") && v > 0.0f && v < 0.21f) g->x_fault = v;
+    else if (!strcmp(n, "brk")) g->brk_on = v != 0.0f;
+    else if (!strcmp(n, "xstop") && v > 0.0f && v < 0.21f) g->x_stop = v;
+    else if (!strcmp(n, "astop") && v > 0.5f) g->a_stop = v;
+    else if (!strcmp(n, "abrk") && v > 0.0f) g->a_brk = v;
+    else if (!strcmp(n, "kbrk") && v > 0.0f) g->k_brk = v;
+    else if (!strcmp(n, "vbrk") && v > 0.0f) g->v_brk_end = v;
+    else if (!strcmp(n, "xcatch") && v > 0.0f && v < 0.21f) g->x_catch = v;
     else return -1;
     return 0;
 }

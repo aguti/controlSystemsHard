@@ -92,6 +92,13 @@ out = f"""/* GENERADO por tools/sim/gen_header.py — no editar a mano. */
 #define PG_TH_LOST       {g.th_lost:.5f}f
 #define PG_A_BAL         {g.a_bal:.3f}f
 #define PG_X_FAULT       {g.x_fault:.4f}f
+#define PG_BRK_ON        {int(g.brk_on)}
+#define PG_X_STOP        {g.x_stop:.4f}f
+#define PG_A_STOP        {g.a_stop:.3f}f
+#define PG_A_BRK         {g.a_brk:.3f}f
+#define PG_K_BRK         {g.k_brk:.3f}f
+#define PG_V_BRK_END     {g.v_brk_end:.4f}f
+#define PG_X_CATCH       {g.x_catch:.4f}f
 
 #endif
 """

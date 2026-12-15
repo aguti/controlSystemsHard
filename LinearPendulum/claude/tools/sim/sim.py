@@ -18,7 +18,9 @@ SUB = 10
 
 
 def run(T=15.0, gains=None, err=None, seed=0, phi0=0.0, noise_cnt=0, delay_ticks=0, verbose=False, zero_err=0.0, res=True,
-        stribeck=True):
+        stribeck=True, push=None):
+    """push = (t0, dw, dur): empujón en la varilla, cambio total de velocidad angular dw (rad/s)
+    repartido uniformemente en dur segundos a partir de t0."""
     """err: factores multiplicativos de la planta real frente al modelo del controlador."""
     rng = np.random.default_rng(seed)
     e = dict(K=1.0, tau=1.0, u0=1.0, w0=1.0, b=1.0, c=1.0, fc=1.0, fr=1.0, zr=1.0, us=1.0)
@@ -71,6 +73,8 @@ def run(T=15.0, gains=None, err=None, seed=0, phi0=0.0, noise_cnt=0, delay_ticks
             else:
                 a_m = acc / P.CNT_PER_M
             alpha = -w0**2 * math.sin(phi) - c * w - fc * math.tanh(w / 0.05) - b * a_m * math.cos(phi)
+            if push and push[0] <= k * P.TS < push[0] + push[2]:
+                alpha += push[1] / push[2]
             v += dt * acc
             x += dt * v
             w += dt * alpha
