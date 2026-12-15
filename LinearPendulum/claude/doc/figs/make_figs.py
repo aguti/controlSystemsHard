@@ -508,8 +508,157 @@ def fig_sched():
     save(fig, "sched.pdf")
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and len(sys.argv) == 1:
     print("figuras en", OUT)
     for fn in [fig_homing, fig_travel, fig_id_cart, fig_id_pend, fig_swing, fig_sim, fig_full12, fig_sweep, fig_robust,
                fig_notch, fig_full23_time, fig_catch, fig_stiction, fig_final, fig_evolution, fig_sched]:
+        fn()
+    for fn in [fig_cmp_swing, fig_cmp_full, fig_cmp_vib, fig_cmp_catch]:
+        fn()
+
+
+# ================================================================ comparativas simulación / maqueta
+def _gains(cfg):
+    """Configuraciones del controlador usadas en cada prueba de la maqueta."""
+    import design
+    from ctrl import Gains
+    from params import K_CART
+    import numpy as _np
+    q0, r0, qi0 = design.Q, design.R, design.QI
+    try:
+        if cfg == "full_1":      # R = 0,05, sin integral, kv = 10/K, sin notch
+            design.R = _np.array([[0.05]])
+            k = tuple(design.lqr(integral=0)[0])
+            return Gains(k=k, kv=10 / K_CART, afilt=(), k2=())
+        if cfg == "full_2":      # R = 0,2, integral, kv = 3/K, sin notch
+            design.R = _np.array([[0.2]])
+            k = tuple(design.lqr()[0])
+            return Gains(k=k, afilt=(), k2=())
+        if cfg == "full_3":      # R = 1 + notch, sin ganancias de captura
+            return Gains(k2=())
+        return Gains()           # final
+    finally:
+        design.Q, design.R, design.QI = q0, r0, qi0
+
+
+def _sim(cfg, T, **kw):
+    import sim
+    g = _gains(cfg)
+    for k_, v_ in kw.pop("g", {}).items():
+        setattr(g, k_, v_)
+    lg, _ = sim.run(T, gains=g, delay_ticks=1, noise_cnt=1, **kw)
+    return lg
+
+
+def fig_cmp_swing():
+    from params import K_CART
+    fig, ax = plt.subplots(2, 2, figsize=(W1, 3.8), sharex=True)
+    for j, (fn, eref, ref) in enumerate([("logs/swing_1.csv", -0.5, 90), ("logs/swing_150.csv", -0.067, 150)]):
+        t, x, phi, th, acc, u, st = load_run(fn)
+        lg = _sim("full_1", 8, g=dict(e_ref=eref, e_step=0.0, th_catch=0.0))
+        ts = lg[:, 0]
+        from_down = lambda th_: 180 - np.degrees(np.abs(th_))
+        m = t < 8
+        ax[0, j].plot(t[m], from_down(th[m]) * np.sign(np.sin(phi[m])), color=C1, lw=0.9, label="maqueta")
+        ax[0, j].plot(ts, from_down(lg[:, 3]) * np.sign(np.sin(lg[:, 3] + math.pi)), color=C2, lw=0.9, ls="--", label="simulación")
+        ax[0, j].set_title(f"Objetivo {ref}°")
+        ax[1, j].plot(t[m], x[m] * 100, color=C1, lw=0.9)
+        ax[1, j].plot(ts, lg[:, 1] * 100, color=C2, lw=0.9, ls="--")
+        ax[1, j].set_xlabel("t [s]")
+        # amplitudes de régimen
+        s = t > 4
+        ss = ts > 4
+        print(f"     swing {ref}: amplitud maqueta {from_down(th[s]).max():.1f}, sim {from_down(lg[ss, 3]).max():.1f}; "
+              f"x maqueta [{x[m].min()*100:.1f}, {x[m].max()*100:.1f}] sim [{lg[:,1].min()*100:.1f}, {lg[:,1].max()*100:.1f}] cm")
+    ax[0, 0].set_ylabel("ángulo desde abajo [°]")
+    ax[1, 0].set_ylabel("$x$ [cm]")
+    ax[0, 0].legend(loc="lower right", fontsize=7)
+    fig.tight_layout()
+    save(fig, "cmp_swing.pdf")
+
+
+def fig_cmp_full():
+    t, x, phi, th, acc, u, st = load_run("logs/full_video_3.csv")
+    lg = _sim("final", 6)
+    ts = lg[:, 0]
+    fig, ax = plt.subplots(3, 1, figsize=(W1, 4.6), sharex=True)
+    m = t < 6
+    ax[0].plot(t[m], np.degrees(th[m]), color=C1, lw=0.9, label="maqueta (full_video_3)")
+    ax[0].plot(ts, np.degrees(lg[:, 3]), color=C2, lw=0.9, ls="--", label="simulación nominal")
+    ax[0].set_ylabel("$\\theta$ [°] (0 arriba)")
+    ax[0].legend(loc="upper right", fontsize=7)
+    ax[1].plot(t[m], x[m] * 100, color=C1, lw=0.9)
+    ax[1].plot(ts, lg[:, 1] * 100, color=C2, lw=0.9, ls="--")
+    ax[1].set_ylabel("$x$ [cm]")
+    ax[2].plot(t[m], u[m], color=C1, lw=0.7)
+    ax[2].plot(ts, lg[:, 6], color=C2, lw=0.7, ls="--")
+    ax[2].set_ylabel("duty")
+    ax[2].set_xlabel("t [s]")
+    tr = t[np.argmax(st == 10)]
+    tsim = ts[np.argmax(lg[:, 7] == 2)]
+    for a_ in ax:
+        a_.axvline(tr, color=C1, lw=0.6, ls=":")
+        a_.axvline(tsim, color=C2, lw=0.6, ls=":")
+    print(f"     completa: captura maqueta {tr:.3f} s, simulación {tsim:.3f} s")
+    fig.tight_layout()
+    save(fig, "cmp_full.pdf")
+
+
+def fig_cmp_vib():
+    fig, ax = plt.subplots(1, 2, figsize=(W1, 2.6))
+    for j, (cfg, fn, tit) in enumerate([("full_2", "logs/full_2.csv", "Control anterior (R = 0,2, sin notch)"),
+                                        ("full_3", "logs/full_3.csv", "Control con R = 1 + notch")]):
+        t, x, th, acc, u = balance_seg(fn, 5, 20)
+        f, A = spectrum(acc)
+        ax[j].plot(f, A, color=C1, label=f"maqueta: desv. {acc.std():.2f} m/s²")
+        for err, c, lab in [({}, C2, "sim. nominal"), (dict(zr=0.7), C4, "sim. $\\zeta_r\\times0,7$")]:
+            lg = _sim(cfg, 25, err=err)
+            s = (lg[:, 7] == 2) & (lg[:, 0] > 8)
+            a_s = lg[s, 5][::2]                      # a 500 Hz, como el registro
+            fs_, As = spectrum(a_s)
+            ax[j].plot(fs_, As, color=c, lw=0.9, ls="--", label=f"{lab}: desv. {a_s.std():.2f} m/s²")
+            print(f"     vib {cfg} {lab}: pico {fs_[np.argmax(As)]:.1f} Hz, std {a_s.std():.2f}")
+        print(f"     vib {cfg} maqueta: pico {f[np.argmax(A)]:.1f} Hz, std {acc.std():.2f}")
+        ax[j].set_xlim(0, 25)
+        ax[j].set_xlabel("f [Hz]")
+        ax[j].set_title(tit, fontsize=8)
+        ax[j].legend(fontsize=6.5, loc="upper left")
+    ax[0].set_ylabel("amplitud de $a$ [m/s²]")
+    ax[1].set_ylim(0, 0.12)
+    fig.tight_layout()
+    save(fig, "cmp_vib.pdf")
+
+
+def fig_cmp_catch():
+    fig, ax = plt.subplots(1, 2, figsize=(W1, 2.6), sharey=True)
+    rng = np.random.default_rng(3)
+    for j, (cfg, fns, tit) in enumerate([("full_3", ["logs/full_3.csv"], "LQR suave (R = 1)"),
+                                          ("final", ["logs/full_5.csv", "logs/full_video_3.csv"], "Rígido → suave en 1 s")]):
+        for k in range(20):
+            err = dict(K=rng.uniform(0.85, 1.15), tau=rng.uniform(0.8, 1.25), u0=rng.uniform(0.6, 1.4), b=rng.uniform(0.9, 1.3),
+                       c=rng.uniform(0.5, 2), fc=rng.uniform(0.5, 2), fr=rng.uniform(0.85, 1.15), zr=rng.uniform(0.5, 1.5))
+            lg = _sim(cfg, 6, err=err, seed=k)
+            st_ = lg[:, 7]
+            if not np.any(st_ == 2):
+                continue
+            i0 = np.argmax(st_ == 2)
+            m = (lg[:, 0] >= lg[i0, 0] - 0.3) & (lg[:, 0] < lg[i0, 0] + 3.5)
+            ax[j].plot(lg[m, 0] - lg[i0, 0], lg[m, 1] * 100, color=CG, lw=0.5, alpha=0.45,
+                       label="simulación (20 plantas)" if k == 0 else None)
+        for fn, c in zip(fns, [C1, C3]):
+            t, x, phi, th, acc, u, st = load_run(fn)
+            i0 = np.argmax(st == 10)
+            m = (t >= t[i0] - 0.3) & (t < t[i0] + 3.5)
+            ax[j].plot(t[m] - t[i0], x[m] * 100, color=c, lw=1.4, label="maqueta: " + fn.split("/")[1][:-4])
+        ax[j].axvline(0, color=CG, ls="--", lw=0.8)
+        ax[j].set_title(tit, fontsize=8)
+        ax[j].set_xlabel("t desde la captura [s]")
+        ax[j].legend(fontsize=6.5, loc="lower right")
+    ax[0].set_ylabel("$x$ [cm]")
+    fig.tight_layout()
+    save(fig, "cmp_catch.pdf")
+
+
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "cmp":
+    for fn in [fig_cmp_swing, fig_cmp_full, fig_cmp_vib, fig_cmp_catch]:
         fn()

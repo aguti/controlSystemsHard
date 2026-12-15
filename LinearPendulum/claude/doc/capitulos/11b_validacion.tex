@@ -1,0 +1,131 @@
+\chapter{Simulación frente a maqueta}
+\label{cap:validacion}
+
+Todo el diseño se ha hecho sobre el simulador, así que hay que responder a una pregunta: \textbf{¿se parece la simulación a la realidad?} En este capítulo se superponen, en las mismas gráficas, las pruebas de la maqueta y la simulación del controlador \emph{con la misma configuración} que se usó en cada prueba. Las simulaciones incluyen todo el modelo: la resonancia, el rozamiento estático, el ruido de 1 cuenta y \SI{1}{\milli\second} de retardo. Todas parten del mismo instante: el arranque del control con la varilla colgando.
+
+\begin{practica}[: qué hay que esperar de la comparación]
+Una simulación \textbf{no reproduce la trayectoria exacta} de un ensayo. El rozamiento seco, el error del cero del ángulo o el ruido de cuantificación cambian de una prueba a otra, y en un sistema inestable cualquier pequeña diferencia acaba creciendo. Lo que debe coincidir son las \textbf{características}: tiempos, amplitudes, frecuencias y órdenes de magnitud. Si coinciden, el simulador es una herramienta de diseño fiable. Si no coinciden, falta algo en el modelo.
+\end{practica}
+
+\section{Swing-up}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/cmp_swing.pdf}
+  \caption{Swing-up sin captura con energía objetivo de \ang{90} y \ang{150}: maqueta (\fich{swing\_1}, \fich{swing\_150}) y simulación con la misma configuración ($E_{ref}$ fija, sin ventana de captura).}
+  \label{fig:cmpswing}
+\end{figure}
+
+\begin{table}[ht]
+  \centering\footnotesize\setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+     & \multicolumn{2}{c}{\textbf{Objetivo \ang{90}}} & \multicolumn{2}{c}{\textbf{Objetivo \ang{150}}} \\
+     & Maqueta & Simulación & Maqueta & Simulación \\
+    \midrule
+    Amplitud máxima en régimen & \ang{90,3} & \ang{89,4} & \ang{151,5} & \ang{150,3} \\
+    Excursión del carro & $-2,2$ / $+8,5$ cm & $-3,3$ / $+8,5$ cm & $-4,6$ / $+8,4$ cm & $-4,5$ / $+8,5$ cm \\
+    \bottomrule
+  \end{tabular}
+  \caption{Swing-up: maqueta frente a simulación.}
+  \label{tab:cmpswing}
+\end{table}
+
+La coincidencia es muy buena (\cref{fig:cmpswing}). Las oscilaciones crecen igual, oscilación a oscilación, y la amplitud de régimen difiere en \ang{1} como mucho. El pico del carro producido por el empujón inicial coincide al milímetro. La diferencia está en la \textbf{deriva lenta del carro} a partir de unos \SI{2}{\second}: la de la maqueta es distinta, porque depende del rozamiento real del carril, que no es igual en todos los puntos ni en ambos sentidos. Esa deriva no afecta al swing-up.
+
+\section{Prueba completa}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/cmp_full.pdf}
+  \caption{Prueba completa con el controlador final: maqueta (\fich{full\_video\_3}) y simulación nominal. Las líneas punteadas verticales marcan la captura en cada caso.}
+  \label{fig:cmpfull}
+\end{figure}
+
+El swing-up es prácticamente idéntico hasta la captura, incluido el duty (\cref{fig:cmpfull}). La captura se produce a \SI{1,636}{\second} en la maqueta y a \SI{1,613}{\second} en la simulación: \SI{23}{\milli\second} de diferencia tras tres oscilaciones completas. A partir de la captura:
+\begin{itemize}
+  \item El ángulo se estabiliza igual en ambos casos.
+  \item El carro de la maqueta se desplaza algo más tras la captura (\SI{5,6}{\centi\metre} frente a unos \SI{3}{\centi\metre}) y vuelve al centro más despacio. Su movimiento lento posterior es distinto: en la maqueta domina el ciclo de pegado-deslizamiento del \cref{sec:estatico}, que el modelo de rozamiento reproduce solo de forma aproximada.
+  \item El duty de régimen tiene el mismo nivel y la misma forma de escalones alrededor del umbral de arranque del carro.
+\end{itemize}
+
+\section{La vibración}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/cmp_vib.pdf}
+  \caption{Espectro de la aceleración pedida en equilibrio. Izquierda: control anterior ($R=0,2$, sin notch), maqueta (\fich{full\_2}) frente a la simulación con la resonancia nominal y con un amortiguamiento de la resonancia un \SI{30}{\percent} menor. Derecha: control final ($R=1$ + notch), maqueta (\fich{full\_3}) frente a las mismas simulaciones. Atención a la diferencia de escala vertical.}
+  \label{fig:cmpvib}
+\end{figure}
+
+\begin{table}[ht]
+  \centering\small
+  \begin{tabular}{lcccc}
+    \toprule
+     & \multicolumn{2}{c}{\textbf{Control anterior}} & \multicolumn{2}{c}{\textbf{Control final}} \\
+     & Pico & Desv. de $a$ & Pico & Desv. de $a$ \\
+    \midrule
+    Maqueta & \SI{11,0}{\hertz} & \SI{3,35}{\metre\per\second\squared} & --- & \SI{0,23}{\metre\per\second\squared} \\
+    Simulación, resonancia nominal & \SI{11,8}{\hertz} & \SI{0,27}{\metre\per\second\squared} & --- & \SI{0,11}{\metre\per\second\squared} \\
+    Simulación, $\zeta_r\times0,7$ & \SI{12,2}{\hertz} & \SI{7,60}{\metre\per\second\squared} & --- & \SI{0,11}{\metre\per\second\squared} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Vibración: maqueta frente a simulación.}
+  \label{tab:cmpvib}
+\end{table}
+
+Esta es la comparación más reveladora, y explica la estrategia del \cref{cap:resonancia}:
+
+\begin{itemize}
+  \item Con el control anterior, \textbf{la frecuencia de la vibración coincide}: 11,0 Hz en la maqueta frente a 11,8--12,2 Hz en la simulación. La \textbf{amplitud} de la maqueta, \SI{3,35}{\metre\per\second\squared}, queda \emph{entre} la de la simulación nominal (casi estable, \SI{0,27}{\metre\per\second\squared}) y la de una resonancia algo menos amortiguada (ciclo límite grande, \SI{7,6}{\metre\per\second\squared}). Es la confirmación directa de que el sistema estaba \textbf{en el borde de la estabilidad}: pequeñas diferencias en la planta pasan de un comportamiento al otro. Por eso no bastaba con diseñar sobre la planta nominal.
+  \item Con el control final, la vibración desaparece \textbf{tanto en la maqueta como en las dos simulaciones}, incluida la pesimista. La maqueta conserva un nivel residual algo mayor, \SI{0,23}{\metre\per\second\squared}, con energía de banda ancha alrededor de 5--\SI{8}{\hertz} y sin pico de resonancia. Probablemente es el efecto del rozamiento seco a baja velocidad y de la cuantificación, que el modelo simplifica.
+\end{itemize}
+
+\section{Excursión del carro tras la captura}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/cmp_catch.pdf}
+  \caption{Posición del carro alrededor de la captura. En gris, 20 simulaciones con plantas perturbadas al azar. En color, las pruebas de la maqueta. Izquierda: LQR suave solo. Derecha: ganancias rígidas que pasan al LQR suave en \SI{1}{\second}.}
+  \label{fig:cmpcatch}
+\end{figure}
+
+La \cref{fig:cmpcatch} sitúa las pruebas reales dentro de la dispersión que predice la simulación:
+\begin{itemize}
+  \item Con el LQR suave solo, la excursión de la maqueta (\fich{full\_3}, \SI{14}{\centi\metre}) está en el \textbf{borde superior} de la nube simulada. Era un caso desfavorable, pero posible: el Monte Carlo del \cref{cap:refinamiento} daba \SI{13,4}{\centi\metre} en el percentil 90.
+  \item Con las ganancias rígidas tras la captura, la nube simulada se estrecha, y las dos pruebas reales (\fich{full\_5} y \fich{full\_video\_3}) caen \textbf{en su interior}, casi superpuestas entre sí.
+\end{itemize}
+
+\section{Conclusión de la validación}
+
+\begin{table}[ht]
+  \centering\small
+  \begin{tabularx}{\linewidth}{lX}
+    \toprule
+    \textbf{Reproduce bien} & \textbf{Reproduce solo de forma aproximada} \\
+    \midrule
+    \begin{minipage}[t]{0.42\linewidth}\raggedright
+      \begin{itemize}[leftmargin=*,nosep]
+        \item Dinámica del swing-up, oscilación a oscilación
+        \item Tiempo de captura (\SI{\pm 25}{\milli\second})
+        \item Amplitud y energía del péndulo
+        \item Frecuencia de la vibración por resonancia
+        \item Efecto de los compensadores
+        \item Dispersión de la excursión tras la captura
+      \end{itemize}
+    \end{minipage}
+    &
+    \begin{minipage}[t]{0.52\linewidth}\raggedright
+      \begin{itemize}[leftmargin=*,nosep]
+        \item Movimientos lentos del carro dominados por el rozamiento (deriva, pegado-deslizamiento)
+        \item Amplitud exacta de un ciclo límite cerca del borde de estabilidad: solo se puede acotar con plantas pesimistas
+        \item Nivel de ruido residual en equilibrio (la maqueta tiene el doble)
+      \end{itemize}
+    \end{minipage} \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Capacidad predictiva del simulador.}
+  \label{tab:validacion}
+\end{table}
+
+El simulador predice con fiabilidad lo que importa para el diseño: si el sistema sube, si captura, si vibra y con qué margen. Donde es menos preciso, en los fenómenos de rozamiento a baja velocidad, el diseño se hizo robusto evaluándolo sobre \emph{conjuntos} de plantas, en lugar de confiar en una sola simulación. Esta es la razón última de que cada cambio validado en simulación funcionara a la primera en la maqueta.
