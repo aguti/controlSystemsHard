@@ -93,6 +93,7 @@ void control_init(void)
     g_par.settle_ms = 3000u;
     g_par.settle_cnt = 2;
     g_par.run_log_div = 2;
+    g_par.sine_ms = 4000u;
     pend_gains_default();
     g_par.oh_duty = 0.3f;
     g_par.oh_timeout = 20000u;
@@ -131,7 +132,7 @@ bool control_pop_event(event_t *e)
 
 static void push_sample(int32_t pos, float vref, float u, uint8_t flags)
 {
-    uint32_t div = (mode == MODE_RUN && rph == R_CTRL) ? g_par.run_log_div : g_par.log_div;
+    uint32_t div = ((mode == MODE_RUN && rph == R_CTRL) || mode == MODE_SINE) ? g_par.run_log_div : g_par.log_div;
     if (div == 0) return;
     if (++log_cnt < div) return;
     log_cnt = 0;
@@ -419,6 +420,7 @@ void control_tick(void)
             ev('P', R_HOME, 0, 0);
             phase(H_SEEK1, pos);
         }
+        if (mode == MODE_SINE) pend_reset(pos, enc_pend());
         if (mode == MODE_OHOME) {
             oh_dir = g_par.hdir >= 0 ? 1 : -1;
             oh_T[0] = oh_T[1] = 0;
@@ -458,6 +460,19 @@ void control_tick(void)
     case MODE_OHOME:
         u = ohome_step();
         break;
+    case MODE_SINE: {
+        /* aceleración senoidal con arranque y parada suaves (200 ms) */
+        float tt = (float)tm * 1e-3f, T = (float)g_par.sine_ms * 1e-3f, env = 1.0f;
+        if (tt < 0.2f) env = tt / 0.2f;
+        else if (tt > T - 0.2f) env = (T - tt) / 0.2f;
+        if (env < 0.0f) env = 0.0f;
+        float a = g_par.sine_a * env * sinf(6.2831853f * g_par.sine_f * tt);
+        u = pend_accel_step(pos, enc_pend(), a, 4.0f, 3.0f);
+        vref = pend_acmd() * 1000.0f;
+        if (fabsf(pend_x()) > 0.12f || limit_raw(0) || limit_raw(1)) { ev('S', pos, 1, 0); go_idle(); u = 0.0f; }
+        if (tm >= g_par.sine_ms) { go_idle(); u = 0.0f; }
+        break;
+    }
     case MODE_RUN:
         if (rph == R_HOME) {
             u = home_step(pos, &vref);

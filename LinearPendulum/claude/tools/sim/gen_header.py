@@ -42,6 +42,15 @@ out = f"""/* GENERADO por tools/sim/gen_header.py — no editar a mano. */
 #define PG_K4            {K[4]:.5f}f
 #define PG_XI_MAX        {g.xi_max:.4f}f
 
+/* Notch sobre la aceleración pedida en equilibrio ({design.NOTCH_F} Hz, Q = {design.NOTCH_Q}): resonancia motor-pivote a 14,5 Hz.
+ * Biquad DF2T: b0 b1 b2 a1 a2 (a0 = 1) */
+#define PG_NOTCH_ON      {1 if len(g.afilt) else 0}
+#define PG_NB0           {g.afilt[0][0]:.9f}f
+#define PG_NB1           {g.afilt[0][1]:.9f}f
+#define PG_NB2           {g.afilt[0][2]:.9f}f
+#define PG_NA1           {g.afilt[0][4]:.9f}f
+#define PG_NA2           {g.afilt[0][5]:.9f}f
+
 /* Observadores (predictor-corrector, polos dobles a {design.WO_CART/2/math.pi:.0f} Hz carro y {design.WO_PEND/2/math.pi:.0f} Hz péndulo) */
 #define PG_LX1           {lx1:.6f}f
 #define PG_LX2           {lx2:.4f}f

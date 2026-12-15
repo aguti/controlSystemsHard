@@ -14,6 +14,21 @@ static float vref;                    /* lazo interno, cuentas/s */
 static float a_prev, a_cmd, energy, e_adapt, w_last, th_cur;
 static uint8_t fault_reason;
 static float xi;                      /* integral de x en equilibrio (m·s) */
+static float nz0, nz1;                /* estado del notch (biquad DF2T) */
+
+static void notch_reset(float y)      /* régimen permanente con entrada constante y (ganancia DC = 1) */
+{
+    nz1 = PG_NB2 * y - PG_NA2 * y;
+    nz0 = PG_NB1 * y - PG_NA1 * y + nz1;
+}
+
+static float notch_step(float x)
+{
+    float y = PG_NB0 * x + nz0;
+    nz0 = PG_NB1 * x - PG_NA1 * y + nz1;
+    nz1 = PG_NB2 * x - PG_NA2 * y;
+    return y;
+}
 
 static inline float satf(float x, float m) { return x > m ? m : (x < -m ? -m : x); }
 
@@ -21,6 +36,7 @@ void pend_gains_default(void)
 {
     g_pg.k[0] = PG_K0; g_pg.k[1] = PG_K1; g_pg.k[2] = PG_K2; g_pg.k[3] = PG_K3; g_pg.k[4] = PG_K4;
     g_pg.xi_max = PG_XI_MAX;
+    g_pg.notch_on = PG_NOTCH_ON;
     g_pg.kv = PG_KV; g_pg.umax = PG_UMAX;
     g_pg.ke = PG_KE; g_pg.e_ref = PG_E_REF; g_pg.e_step = PG_E_STEP; g_pg.e_max = PG_E_MAX;
     g_pg.a_swing = PG_A_SWING; g_pg.kpx_sw = PG_KPX_SW; g_pg.kdx_sw = PG_KDX_SW;
@@ -116,15 +132,34 @@ float pend_step(int32_t xc, int32_t pc)
 
     if (state != PS_FAULT && fabsf(xh) > g->x_fault) { state = PS_FAULT; fault_reason = 1; }
     if (state == PS_SWING) {
-        if (fabsf(th) < g->th_catch && fabsf(w) < g->w_catch) { state = PS_BALANCE; t_state = 0; xi = 0.0f; }
+        if (fabsf(th) < g->th_catch && fabsf(w) < g->w_catch) {
+            state = PS_BALANCE; t_state = 0; xi = 0.0f;
+            notch_reset(a_prev);
+        }
     } else if (state == PS_BALANCE) {
         if (fabsf(th) > g->th_lost) { state = PS_SWING; t_state = 0; e_adapt = g->e_ref; w_last = 0.0f; }
     }
 
     float a;
     if (state == PS_SWING) a = swing(th, w);
-    else if (state == PS_BALANCE) a = balance(th, w);
+    else if (state == PS_BALANCE) {
+        a = balance(th, w);
+        if (g->notch_on) a = satf(notch_step(a), g->a_bal);
+    }
     else { a_cmd = 0.0f; a_prev = 0.0f; return 0.0f; }
+    a_cmd = a;
+    float u = accel_to_duty(a);
+    a_prev = a;
+    return u;
+}
+
+/* Identificación: sigue una aceleración dada (m/s^2) con el lazo interno, más un centrado suave
+ * del carro (sólo actúa a baja frecuencia). Usa los mismos observadores que el control. */
+float pend_accel_step(int32_t xc, int32_t pc, float a, float kp, float kd)
+{
+    observe(xc, pc);
+    th_cur = remainderf(ph - PI_F, 2.0f * PI_F);
+    a += -kp * xh - kd * vh;
     a_cmd = a;
     float u = accel_to_duty(a);
     a_prev = a;
@@ -148,6 +183,7 @@ int pend_param_set(const char *n, float v)
     else if (!strcmp(n, "k3")) g->k[3] = v;
     else if (!strcmp(n, "k4")) g->k[4] = v;
     else if (!strcmp(n, "ximax")) g->xi_max = v;
+    else if (!strcmp(n, "notch")) g->notch_on = v != 0.0f;
     else if (!strcmp(n, "kv")) g->kv = v;
     else if (!strcmp(n, "umax") && v > 0.0f && v <= 1.0f) g->umax = v;
     else if (!strcmp(n, "ke")) g->ke = v;

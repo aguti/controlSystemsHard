@@ -8,6 +8,7 @@
  *   tail <ms>                 tras 'open', sigue registrando <ms> con el motor frenado (def. 500)
  *   vel <cuentas/s> <ms>      lazo de velocidad
  *   goto <cuentas>            mover a una posición
+ *   sine <a m/s^2> <f Hz>     identificación: aceleración senoidal del carro (dura 'sinems' ms, def. 4000)
  *   run                       homing -> espera a que la varilla esté quieta (= abajo) -> swing-up + LQR
  *   pset <nombre> <v> | pget | pdef   parámetros del control del péndulo (ver pendulum.c)
  *   home                      busca los dos topes y deja el carro en el centro (centro = 0)
@@ -23,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "board.h"
 #include "control.h"
 #include "motor.h"
@@ -105,10 +107,10 @@ static void print_pgains(void)
     char b[400];
     const volatile pgains_t *g = &g_pg;
     snprintf(b, sizeof b,
-             "Q,k=%.3f/%.3f/%.3f/%.4f/%.3f,ximax=%.3f,kv=%.6f,umax=%.2f,ke=%.4f,eref=%.3f,estep=%.3f,emax=%.3f,aswing=%.2f,"
+             "Q,k=%.3f/%.3f/%.3f/%.4f/%.3f,ximax=%.3f,notch=%d,kv=%.6f,umax=%.2f,ke=%.4f,eref=%.3f,estep=%.3f,emax=%.3f,aswing=%.2f,"
              "kpx=%.2f,kdx=%.2f,xsoft=%.3f,kick=%.2f,kickms=%lu,thcatch=%.1f,wcatch=%.2f,thlost=%.1f,abal=%.2f,xfault=%.3f,"
              "settle=%lu/%ld,runlog=%lu\n",
-             g->k[0], g->k[1], g->k[2], g->k[3], g->k[4], g->xi_max, g->kv, g->umax, g->ke, g->e_ref, g->e_step, g->e_max, g->a_swing,
+             g->k[0], g->k[1], g->k[2], g->k[3], g->k[4], g->xi_max, g->notch_on, g->kv, g->umax, g->ke, g->e_ref, g->e_step, g->e_max, g->a_swing,
              g->kpx_sw, g->kdx_sw, g->x_soft, g->kick_a, (unsigned long)g->kick_ms, g->th_catch * 57.2958f, g->w_catch,
              g->th_lost * 57.2958f, g->a_bal, g->x_fault,
              (unsigned long)g_par.settle_ms, (long)g_par.settle_cnt, (unsigned long)g_par.run_log_div);
@@ -142,6 +144,10 @@ static void handle_line(char *l)
     else if (!strcmp(cmd, "goto") && n == 2) { g_par.goto_pos = (int32_t)a; control_set_mode(MODE_GOTO); }
     else if (!strcmp(cmd, "home"))  control_set_mode(MODE_HOME);
     else if (!strcmp(cmd, "run"))   control_set_mode(MODE_RUN);
+    else if (!strcmp(cmd, "sine") && n == 3 && fabsf(a) <= 6.0f && b > 0.0f && b <= 50.0f) {
+        g_par.sine_a = a; g_par.sine_f = b; control_set_mode(MODE_SINE);
+    }
+    else if (!strcmp(cmd, "sinems") && n == 2 && a >= 500 && a <= 20000) g_par.sine_ms = (uint32_t)a;
     else if (!strcmp(cmd, "ohome")) control_set_mode(MODE_OHOME);
     else if (!strcmp(cmd, "ohduty") && n == 2 && a > 0 && a <= 1) g_par.oh_duty = a;
     else if (!strcmp(cmd, "ohtime") && n == 2 && a >= 1000) g_par.oh_timeout = (uint32_t)a;

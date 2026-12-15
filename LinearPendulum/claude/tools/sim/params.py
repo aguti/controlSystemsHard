@@ -23,3 +23,8 @@ B = -10.304
 
 # --- recorrido: finales en +-2080 cuentas
 X_LIM_SWITCH = 2080 / CNT_PER_M   # 0,2175 m
+
+# --- resonancia entre motor (donde se mide x) y pivote del péndulo (barrido de frecuencia, tools/ident/sweep.py)
+#     x_pivote = R(s) x_motor,  R(s) = wr^2 / (s^2 + 2 zr wr s + wr^2)
+FR_RES = 14.49
+ZR_RES = 0.186

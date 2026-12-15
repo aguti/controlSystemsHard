@@ -12,6 +12,28 @@ from params import CNT_PER_M, RAD_PER_CNT, TS, K_CART, TAU_CART, U0_CART, W0, C_
 SWING, BALANCE, FAULT = 1, 2, 3
 
 
+class Biquads:
+    """Cascada de biquads (forma directa II transpuesta), coeficientes sos de scipy (b0 b1 b2 1 a1 a2)."""
+    def __init__(self, sos):
+        self.sos = [tuple(float(v) for v in sec) for sec in sos]
+        self.z = [[0.0, 0.0] for _ in self.sos]
+
+    def reset(self, y):
+        # estado de régimen permanente con entrada constante y (ganancia DC unidad por sección)
+        for i, (b0, b1, b2, _, a1, a2) in enumerate(self.sos):
+            self.z[i][1] = b2 * y - a2 * y
+            self.z[i][0] = b1 * y - a1 * y + self.z[i][1]
+
+    def step(self, x):
+        for i, (b0, b1, b2, _, a1, a2) in enumerate(self.sos):
+            z = self.z[i]
+            y = b0 * x + z[0]
+            z[0] = b1 * x - a1 * y + z[1]
+            z[1] = b2 * x - a2 * y
+            x = y
+        return x
+
+
 def wrap(a):
     return (a + math.pi) % (2 * math.pi) - math.pi
 
@@ -20,10 +42,18 @@ def sat(x, m):
     return m if x > m else (-m if x < -m else x)
 
 
+def default_afilt():
+    from scipy import signal
+    import design
+    b, a = signal.iirnotch(design.NOTCH_F, design.NOTCH_Q, fs=1 / TS)
+    return tuple(map(tuple, signal.tf2sos(b, a)))
+
+
 @dataclass
 class Gains:
     # LQR (a = -K s), s = [x, v, theta, omega, xi]  (xi = integral de x)
     k: tuple = None
+    afilt: tuple = None                 # sos del filtro sobre la aceleración pedida en equilibrio (None = sin filtro)
     xi_max: float = 0.2                 # límite de la integral (m·s), anti-windup: compensa hasta ~2 deg de error del cero
     # observadores (predictor-corrector)
     lx1: float = 0.2696
@@ -34,6 +64,8 @@ class Gains:
     kv: float = 3.0 / K_CART            # duty por (cuenta/s) de error de velocidad (10/K oscila a 12 Hz en la maqueta)
 
     def __post_init__(self):
+        if self.afilt is None:
+            self.afilt = default_afilt()
         if self.k is None:
             import design
             self.k = tuple(design.lqr()[0])
@@ -79,6 +111,7 @@ class Controller:
     xi: float = 0.0
     e_adapt: float = 0.0
     w_last: float = 0.0
+    filt: object = None
 
     def reset(self, xc, pc):
         self.xh, self.vh = xc / CNT_PER_M, 0.0
@@ -162,6 +195,9 @@ class Controller:
                 self.state, self.t_state = BALANCE, 0
                 self.n_catch += 1
                 self.xi = 0.0
+                self.filt = Biquads(g.afilt) if len(g.afilt) else None
+                if self.filt:
+                    self.filt.reset(self.a_prev)
         elif self.state == BALANCE:
             if abs(th) > g.th_lost:
                 self.state, self.t_state = SWING, 0
@@ -171,6 +207,8 @@ class Controller:
             a = self.swing(th, w)
         elif self.state == BALANCE:
             a = self.balance(th, w)
+            if self.filt:
+                a = sat(self.filt.step(a), g.a_bal)
         else:
             self.a_cmd = self.u = 0.0
             self.a_prev = 0.0

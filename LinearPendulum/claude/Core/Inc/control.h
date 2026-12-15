@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-typedef enum { MODE_IDLE = 0, MODE_OPEN, MODE_VEL, MODE_GOTO, MODE_HOME, MODE_OHOME, MODE_RUN } ctrl_mode_t;
+typedef enum { MODE_IDLE = 0, MODE_OPEN, MODE_VEL, MODE_GOTO, MODE_HOME, MODE_OHOME, MODE_RUN, MODE_SINE } ctrl_mode_t;
 
 typedef enum {
     H_NONE = 0, H_SEEK1, H_BACK1, H_SEEK2, H_BACK2, H_CENTER, H_DONE, H_FAIL
@@ -40,6 +40,9 @@ typedef struct {
     uint32_t settle_ms;   /* tiempo que el péndulo debe estar quieto antes de arrancar */
     int32_t  settle_cnt;  /* "quieto" = no se mueve más de esto (cuentas) */
     uint32_t run_log_div; /* log durante el control */
+    float    sine_a;      /* modo SINE: amplitud de aceleración (m/s^2) */
+    float    sine_f;      /* frecuencia (Hz) */
+    uint32_t sine_ms;     /* duración */
 } ctrl_params_t;
 
 /* Homing en lazo abierto (sin encoder): sólo finales de carrera y tiempos */

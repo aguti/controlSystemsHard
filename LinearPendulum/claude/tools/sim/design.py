@@ -11,8 +11,12 @@ from params import W0, C_VISC, B, TS
 
 # Pesos del LQR (se ajustan con la simulación)
 Q = np.diag([60.0, 4.0, 30.0, 0.5])
-R = np.array([[0.2]])
+R = np.array([[1.0]])
 QI = 20.0          # peso de la integral de x (corrige el error del cero del ángulo)
+
+# Notch sobre la aceleración pedida en equilibrio, contra la resonancia motor-pivote de 14,5 Hz
+NOTCH_F = 12.0
+NOTCH_Q = 0.7
 
 # Ancho de banda de los observadores (rad/s)
 WO_CART = 2 * np.pi * 25

@@ -18,14 +18,23 @@
 #define PG_B             -10.3040f
 
 /* LQR: a = -(K0 x + K1 v + K2 theta + K3 omega + K4 xi), xi = integral de x
- * Q = diag(60.0, 4.0, 30.0, 0.5) + QI = 20.0, R = 0.2
- * polos lazo cerrado (rad/s): -20.95+0.00j, -8.16+0.00j, -2.81+1.89j, -2.81-1.89j, -0.58+0.00j */
-#define PG_K0            -23.33943f
-#define PG_K1            -12.98054f
-#define PG_K2            -48.58364f
-#define PG_K3            -4.63391f
-#define PG_K4            -9.82582f
+ * Q = diag(60.0, 4.0, 30.0, 0.5) + QI = 20.0, R = 1.0
+ * polos lazo cerrado (rad/s): -14.22+0.00j, -8.98+0.00j, -2.04+1.65j, -2.04-1.65j, -0.58+0.00j */
+#define PG_K0            -10.98841f
+#define PG_K1            -7.07195f
+#define PG_K2            -35.78199f
+#define PG_K3            -3.35387f
+#define PG_K4            -4.41064f
 #define PG_XI_MAX        0.2000f
+
+/* Notch sobre la aceleración pedida en equilibrio (12.0 Hz, Q = 0.7): resonancia motor-pivote a 14,5 Hz.
+ * Biquad DF2T: b0 b1 b2 a1 a2 (a0 = 1) */
+#define PG_NOTCH_ON      1
+#define PG_NB0           0.948849422f
+#define PG_NB1           -1.892307293f
+#define PG_NB2           0.948849422f
+#define PG_NA1           -1.892307293f
+#define PG_NA2           0.897698844f
 
 /* Observadores (predictor-corrector, polos dobles a 25 Hz carro y 20 Hz péndulo) */
 #define PG_LX1           0.269597f

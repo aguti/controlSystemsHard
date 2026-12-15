@@ -17,14 +17,16 @@ from ctrl import Controller, Gains, SWING, BALANCE, FAULT
 SUB = 10
 
 
-def run(T=15.0, gains=None, err=None, seed=0, phi0=0.0, noise_cnt=0, delay_ticks=0, verbose=False, zero_err=0.0):
+def run(T=15.0, gains=None, err=None, seed=0, phi0=0.0, noise_cnt=0, delay_ticks=0, verbose=False, zero_err=0.0, res=True):
     """err: factores multiplicativos de la planta real frente al modelo del controlador."""
     rng = np.random.default_rng(seed)
-    e = dict(K=1.0, tau=1.0, u0=1.0, w0=1.0, b=1.0, c=1.0, fc=1.0)
+    e = dict(K=1.0, tau=1.0, u0=1.0, w0=1.0, b=1.0, c=1.0, fc=1.0, fr=1.0, zr=1.0)
     if err:
         e.update(err)
     K, tau, u0 = P.K_CART * e['K'], P.TAU_CART * e['tau'], P.U0_CART * e['u0']
     w0, b, c, fc = P.W0 * e['w0'], P.B * e['b'], P.C_VISC * e['c'], P.FC * e['fc']
+    wr, zr = 2 * math.pi * P.FR_RES * e['fr'], P.ZR_RES * e['zr']
+    xp, vp = 0.0, 0.0               # pivote (cuentas, cuentas/s), unido al motor por la resonancia
 
     ctl = Controller(g=gains or Gains())
     x, v = 0.0, 0.0                 # cuentas, cuentas/s
@@ -48,7 +50,13 @@ def run(T=15.0, gains=None, err=None, seed=0, phi0=0.0, noise_cnt=0, delay_ticks
             else:
                 s = math.copysign(1, v) if abs(v) >= 5 else math.copysign(1, drive)
                 acc = (K * (u_app - u0 * s) - v) / tau
-            a_m = acc / P.CNT_PER_M
+            if res:
+                ap = wr * wr * (x - xp) + 2 * zr * wr * (v - vp)
+                vp += dt * ap
+                xp += dt * vp
+                a_m = ap / P.CNT_PER_M
+            else:
+                a_m = acc / P.CNT_PER_M
             alpha = -w0**2 * math.sin(phi) - c * w - fc * math.tanh(w / 0.05) - b * a_m * math.cos(phi)
             v += dt * acc
             x += dt * v
