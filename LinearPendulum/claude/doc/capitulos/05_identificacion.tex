@@ -1,0 +1,140 @@
+\chapter{Identificación de la planta}
+\label{cap:identificacion}
+
+Para diseñar el control hace falta un modelo, y para que el modelo sirva sus parámetros tienen que salir de \textbf{medidas en la propia maqueta}. Los catálogos no sirven: nadie conoce la masa del carro con sus tornillos, el rozamiento de este carril o la inercia exacta de esta varilla con su enganche. Se identifican dos subsistemas por separado: el carro, con el motor como entrada, y el péndulo, con la aceleración del carro como entrada.
+
+\section{Modelo del carro}
+
+\subsection{Estructura del modelo}
+
+Un motor DC con carga mecánica se aproxima bien como un sistema de primer orden entre la tensión y la velocidad, porque la constante eléctrica es mucho menor que la mecánica. Hay que añadirle el \textbf{rozamiento seco} del carril y de la transmisión: por debajo de cierto duty el carro no se mueve. Con la velocidad $v$ en cuentas/s y el duty $u\in[-1,1]$:
+\begin{equation}
+  \tau\,\dot v = K\,\big(u - u_0\,\mathrm{sgn}(v)\big) - v
+  \label{eq:carro}
+\end{equation}
+\begin{itemize}
+  \item $K$: ganancia estática, en cuentas/s por unidad de duty. Es la velocidad que alcanzaría el carro sin rozamiento con duty 1.
+  \item $\tau$: constante de tiempo mecánica.
+  \item $u_0$: duty equivalente al rozamiento seco. En reposo, si $|u|\le u_0$ el carro no arranca.
+\end{itemize}
+
+\subsection{Ensayo}
+
+Se aplican \textbf{escalones de duty en lazo abierto} de amplitud 0,15, 0,2, 0,25, 0,3, 0,35, 0,4 y 0,5, en los dos sentidos, partiendo siempre del centro. Cada escalón dura unos \SI{0,4}{\second}, lo justo para alcanzar la velocidad de régimen sin llegar a los finales, y luego se pone el duty a 0. Se registra la posición a \SI{500}{\hertz}.
+
+\begin{decision}[ajustar la simulación del modelo, no derivar la velocidad]
+Derivar la posición para obtener la velocidad amplifica el ruido de cuantificación. En lugar de eso, se \textbf{simula} el modelo \eqref{eq:carro} con el mismo duty que se aplicó y se ajustan $(K,\tau,u_0)$ por mínimos cuadrados para que la \emph{posición} simulada coincida con la medida (\fich{tools/ident/fit\_cart.py}, \texttt{scipy.optimize.least\_squares}). Se ajustan los 14 ensayos a la vez, de forma que los parámetros sirvan para todo el rango de trabajo.
+\end{decision}
+
+\subsection{Resultado}
+
+\begin{equation}
+  K = \SI{8212}{cuentas\per\second}, \qquad \tau = \SI{72,7}{\milli\second}, \qquad u_0 = 0,056, \qquad \text{error RMS} = 11 \text{ cuentas } (\SI{1,2}{\milli\metre})
+\end{equation}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/id_cart.pdf}
+  \caption{Escalones de duty en lazo abierto: medida (línea continua) y simulación del modelo identificado (discontinua).}
+  \label{fig:idcart}
+\end{figure}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.55\linewidth]{figs/cart_static.pdf}
+  \caption{Velocidad de régimen frente a duty. La relación es lineal con una zona muerta de $\pm u_0$: es la firma del rozamiento seco.}
+  \label{fig:cartstatic}
+\end{figure}
+
+El modelo reproduce los ensayos con una precisión de pocos milímetros (\cref{fig:idcart}), y la característica estática (\cref{fig:cartstatic}) confirma la estructura elegida: lineal con zona muerta. En unidades físicas, $K$ equivale a unos \SI{0,86}{\metre\per\second} por unidad de duty. La aceleración máxima teórica, con duty 1 desde el reposo, es $K/\tau \approx \SI{11,8}{\metre\per\second\squared}$.
+
+\section{Modelo del péndulo}
+
+\subsection{Estructura del modelo}
+
+Se toma un péndulo rígido de masa $m$, momento de inercia $J$ respecto al eje y centro de masas a una distancia $l$ del eje, sobre un pivote que acelera horizontalmente con aceleración $a$. Con $\varphi$ medido desde la posición colgando, la ecuación de momentos respecto al eje es:
+\begin{equation}
+  J\ddot\varphi = -m g l \sin\varphi - m l\, a \cos\varphi - (\text{rozamientos})
+\end{equation}
+La aceleración del carro aparece como una ``fuerza de inercia'' $-m a$ aplicada en el centro de masas. Dividiendo por $J$:
+\begin{equation}
+  \boxed{\;\ddot\varphi = -\omega_0^2\sin\varphi - c\,\dot\varphi - f_c\,\mathrm{sgn}(\dot\varphi) - b\,a\cos\varphi\;}
+  \qquad \omega_0^2=\frac{mgl}{J},\quad b=\frac{ml}{J}
+  \label{eq:pendulo}
+\end{equation}
+\begin{itemize}
+  \item $\omega_0$: frecuencia natural de las pequeñas oscilaciones.
+  \item $c$: rozamiento viscoso, y $f_c$: rozamiento seco del eje del encoder.
+  \item $b$: acoplamiento con la aceleración del carro. Para un péndulo rígido ideal $b = \omega_0^2/g$.
+\end{itemize}
+
+\begin{decision}[la entrada del modelo es la aceleración del carro, no la fuerza]
+Con la fuerza del motor como entrada, el modelo tendría que incluir la masa del carro, la del péndulo y la reacción del péndulo sobre el carro, y todos esos parámetros son difíciles de medir. Con la \textbf{aceleración} del carro como entrada, el péndulo queda descrito por tres parámetros que se pueden medir: $\omega_0$, $b$ y el rozamiento. Además, el carro con motor y reductor es mucho más pesado ``visto desde el motor'' que el péndulo, de modo que la reacción del péndulo sobre el carro es despreciable. El precio es que hay que conseguir que el carro siga la aceleración pedida: es el lazo interno del \cref{cap:arquitectura}.
+\end{decision}
+
+\subsection{Ensayo}
+
+Con la varilla colgando en reposo, se da un \textbf{golpe de carro}: duty 0,5 durante \SI{120}{\milli\second}. Después se registran la posición del carro y el ángulo del péndulo durante \SI{12}{\second} a \SI{500}{\hertz}. La aceleración del carro se obtiene derivando dos veces la posición con un filtro de Savitzky-Golay. Este filtro ajusta un polinomio por tramos y deriva el polinomio, con lo que hay mucho menos ruido que con diferencias finitas.
+
+\subsection{Ajuste en dos pasos}
+
+\begin{enumerate}
+  \item \textbf{Oscilación libre}. Tras el golpe, el péndulo oscila sin excitación. Se ajusta una sinusoide amortiguada $A e^{-\sigma t}\cos(\omega_d t+\phi)$ y se obtiene $\omega_d = \SI{10,64}{\radian\per\second}$ (\SI{1,69}{\hertz}), $\sigma = \SI{0,64}{\per\second}$ y $\omega_0=\sqrt{\omega_d^2+\sigma^2}=\SI{10,66}{\radian\per\second}$. Estos valores sirven como punto de partida del segundo paso.
+  \item \textbf{Ajuste completo}. Se simula \eqref{eq:pendulo} con la aceleración medida como entrada y se ajustan $(\omega_0,c,f_c,b)$ para que el ángulo simulado coincida con el medido \emph{durante todo el ensayo}, golpe incluido (\fich{tools/ident/fit\_pend.py}).
+\end{enumerate}
+
+\begin{leccion}[: el signo de $b$]
+El primer ajuste completo convergió a un resultado absurdo: $\omega_0=1$, $b=0$ y un error de \ang{4}. El motivo es que $b$ partía con signo positivo, y su signo real depende del sentido de giro del encoder respecto al de $x$, que es arbitrario. El optimizador, al no poder cambiar de signo de forma continua sin pasar por $b=0$, se quedó atascado en ese mínimo local. La solución es probar \textbf{los dos signos} como punto de partida y quedarse con el mejor ajuste. En general, cualquier parámetro cuyo signo dependa de un convenio debe tratarse así.
+\end{leccion}
+
+\subsection{Resultado}
+
+\begin{table}[ht]
+  \centering\small
+  \begin{tabular}{lll}
+    \toprule
+    \textbf{Parámetro} & \textbf{Valor} & \textbf{Interpretación} \\
+    \midrule
+    $\omega_0$ & \SI{10,698}{\radian\per\second} (\SI{1,70}{\hertz}) & Longitud equivalente $g/\omega_0^2 = \SI{8,6}{\centi\metre}$ \\
+    $c$ & \SI{0,168}{\per\second} & Rozamiento viscoso pequeño \\
+    $f_c$ & \SI{1,19}{\radian\per\second\squared} & El rozamiento seco del eje domina sobre el viscoso \\
+    $b$ & \SI{-10,30}{\per\metre} & El signo solo refleja el sentido del encoder \\
+    Error RMS & \ang{0,30} & En \SI{12}{\second}, golpe incluido \\
+    \bottomrule
+  \end{tabular}
+  \caption{Parámetros identificados del péndulo.}
+  \label{tab:pendulo}
+\end{table}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/id_pend.pdf}
+  \caption{Identificación del péndulo: aceleración del carro durante el golpe y ángulo medido frente al simulado con el modelo identificado.}
+  \label{fig:idpend}
+\end{figure}
+
+\paragraph{Comprobaciones de coherencia física.} Un ajuste puede ser bueno numéricamente y absurdo físicamente. Por eso conviene contrastarlo con lo que se sabe:
+\begin{itemize}
+  \item Una varilla uniforme de longitud $L$ que gira por un extremo tiene una longitud equivalente $\frac{2}{3}L$. Con $L=\SI{13,5}{\centi\metre}$ daría \SI{9}{\centi\metre}. El modelo da \SI{8,6}{\centi\metre}, algo menos, lo que concuerda con que el enganche está en el eje y desplaza el centro de masas hacia él.
+  \item El valor ideal de $|b|$ sería $\omega_0^2/g = \SI{11,7}{\per\metre}$, y el medido es \SI{10,3}{\per\metre}, un \SI{12}{\percent} menos. La diferencia es razonable, porque $b$ depende de la escala de $x$, de la de $\varphi$ y de la forma real de la varilla. Que el orden de magnitud cuadre confirma que la escala de \num{9563} cuentas/m y las \num{2400} cuentas/vuelta son coherentes.
+  \item El rozamiento seco $f_c$ es importante. Con él, el amortiguamiento de la \cref{fig:idpend} es lineal en lugar de exponencial: la oscilación se apaga del todo hacia los \SI{4}{\second}, en vez de decaer indefinidamente. Esto también tiene una consecuencia práctica: la varilla puede quedarse parada un poco fuera de la vertical (\cref{sec:integral}).
+\end{itemize}
+
+\section{Escalas y parámetros: resumen}
+
+\begin{table}[ht]
+  \centering\small
+  \begin{tabular}{lll}
+    \toprule
+    \textbf{Magnitud} & \textbf{Valor} & \textbf{Origen} \\
+    \midrule
+    Escala del carro & \num{9563} cuentas/m & Ensayo de recorrido \\
+    Escala del péndulo & \num{2400} cuentas/vuelta & 600 CPR $\times$ 4 \\
+    Finales de carrera & $\pm\SI{0,2175}{\metre}$ & Ensayo de recorrido \\
+    Carro: $K$, $\tau$, $u_0$ & \num{8212} cuentas/s, \SI{72,7}{\milli\second}, 0,056 & Escalones de duty \\
+    Péndulo: $\omega_0$, $c$, $f_c$, $b$ & 10,698, 0,168, 1,19, $-10,30$ & Golpe de carro \\
+    \bottomrule
+  \end{tabular}
+  \caption{Parámetros del modelo nominal (\fich{tools/sim/params.py}). En capítulos posteriores se añaden la resonancia de la transmisión (\cref{cap:resonancia}) y el rozamiento estático del carro (\cref{sec:estatico}).}
+  \label{tab:params}
+\end{table}

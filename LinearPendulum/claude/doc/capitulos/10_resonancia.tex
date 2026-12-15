@@ -1,0 +1,182 @@
+\chapter{La resonancia de la transmisión}
+\label{cap:resonancia}
+
+\section{Medida de la respuesta en frecuencia}
+
+\subsection{Método: senos escalonados}
+
+Para medir cómo responde el péndulo a la aceleración del carro en cada frecuencia, se añadió al firmware el modo \cmd{sine A f}. El carro sigue una aceleración senoidal $a^*(t)=A\,\sin(2\pi f t)$ a través del \emph{mismo lazo interno} que usa el control, con la varilla colgando y el carro centrado. La amplitud sube y baja con una envolvente suave, y el modo se detiene solo si $|x|>\SI{12}{\centi\metre}$.
+
+El script \fich{tools/ident/sweep.py} recorre 22 frecuencias entre 2 y \SI{30}{\hertz}. En cada una:
+\begin{itemize}
+  \item La amplitud es $A=\min(4,\ 0,008\,\omega^2)$ \si{\metre\per\second\squared}. A baja frecuencia esto equivale a un desplazamiento constante de \SI{8}{\milli\metre}, de modo que el carro no se sale del carril. A alta frecuencia la amplitud se limita a \SI{4}{\metre\per\second\squared} para no saturar el motor.
+  \item Se espera a que pase el transitorio (\SI{1}{\second}) y se calcula la amplitud y la fase de cada señal en la frecuencia excitada mediante \textbf{demodulación síncrona} (\emph{lock-in}):
+  \begin{equation}
+    \hat Y(f) = \frac{2}{N}\sum_{k} \big(y_k-\bar y\big)\,e^{-j2\pi f t_k}
+  \end{equation}
+  Esta técnica es muy robusta frente al ruido, porque solo ``ve'' la componente a la frecuencia exacta de excitación.
+  \item Se obtienen dos funciones de transferencia: $H(f)=a_{real}/a^*$, que mide la calidad del lazo interno, y $G(f)=\varphi/a_{real}$, que mide la respuesta del péndulo.
+\end{itemize}
+
+\subsection{Resultado}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/sweep.pdf}
+  \caption{Barrido de frecuencia con la varilla colgando. Izquierda: respuesta medida $\varphi/a$ frente al modelo del péndulo rígido y frente al modelo con resonancia. Derecha: cociente entre medida y modelo rígido, que aísla la resonancia, y respuesta del lazo interno $a_{real}/a^*$. La banda sombreada marca la zona de la vibración observada (10--12,5 Hz).}
+  \label{fig:sweep}
+\end{figure}
+
+La \cref{fig:sweep} es muy clara:
+\begin{itemize}
+  \item Hasta unos \SI{6}{\hertz}, la medida coincide con el péndulo rígido.
+  \item A partir de ahí, la medida \textbf{se separa}: la ganancia crece hasta $\times2,7$ cerca de \SI{14,5}{\hertz}, y aparece un retraso de fase adicional que llega a \ang{-90} en la resonancia y sigue creciendo por encima. Es la firma inconfundible de un \textbf{sistema de segundo orden resonante} en serie con el péndulo.
+  \item El lazo interno ($a_{real}/a^*$) se mantiene cerca de 1 y casi sin desfase hasta \SI{15}{\hertz}. No es el origen.
+\end{itemize}
+
+\subsection{Modelo de la resonancia}
+
+El encoder del carro está en el eje del \emph{motor}. Entre el motor y el pivote del péndulo hay una transmisión con cierta elasticidad, previsiblemente la correa. El pivote sigue al motor como una masa unida por un muelle amortiguado:
+\begin{equation}
+  x_{pivote}(s) = R(s)\,x_{motor}(s), \qquad R(s) = \frac{\omega_r^2}{s^2+2\zeta_r\omega_r s+\omega_r^2}
+\end{equation}
+Ajustando $R(s)$ al cociente medida/modelo entre 2 y \SI{16}{\hertz} (\fich{tools/ident/fit\_resonance.py}) se obtiene:
+\begin{equation}
+  \boxed{\;f_r = \SI{14,49}{\hertz}, \qquad \zeta_r = 0,186\;}
+\end{equation}
+A \SI{10}{\hertz}, la resonancia amplifica $\times2$ y retrasa \ang{29}. A \SI{12}{\hertz}, $\times2,6$ y \ang{-50}. Esa fase adicional es la que se ``come'' el margen de fase del lazo, y por eso la vibración aparecía entre 10 y \SI{12,5}{\hertz}.
+
+\begin{practica}[: ¿y si fuera falta de corriente?]
+Durante las pruebas surgió la duda de si la vibración podía deberse a que la fuente (un transformador con límite de corriente) no daba suficiente corriente. Los datos permiten descartarlo. Si fuera eso, el carro no seguiría la aceleración pedida, y $H(f)$ y el análisis de \fich{full\_2} muestran que la sigue con el \SI{90}{\percent} de amplitud y menos de \SI{1}{\milli\second} de retraso, sin saturar el duty. Antes de cambiar el hardware, conviene preguntar a los datos.
+\end{practica}
+
+\section{La resonancia en el simulador}
+
+Se añadió la resonancia a la planta del simulador como un pivote unido al motor por un muelle-amortiguador:
+\begin{equation}
+  \ddot x_p = \omega_r^2\,(x - x_p) + 2\zeta_r\omega_r\,(\dot x - \dot x_p)
+\end{equation}
+El péndulo se excita ahora con la aceleración del pivote $\ddot x_p$, mientras que el encoder sigue midiendo $x$ en el motor.
+
+\paragraph{Resultado.} Con la planta nominal, el simulador reproduce la vibración a \SI{11,4}{\hertz}, casi la misma frecuencia que en la maqueta, pero con una amplitud mucho menor. Con variaciones pequeñas y plausibles (frecuencia de resonancia un \SI{8}{\percent} menor, amortiguamiento un \SI{30}{\percent} menor o $b$ un \SI{30}{\percent} mayor) aparece un ciclo límite grande, de 11--\SI{12,6}{\hertz}, con una desviación de $a\approx\SI{7,5}{\metre\per\second\squared}$, como en la maqueta. \textbf{El sistema estaba en el borde de la estabilidad}: una variación pequeña lo pasaba de estable a oscilante.
+
+\begin{decision}[diseñar sobre una malla de plantas pesimistas]
+Como no se conoce con exactitud dónde está la maqueta dentro de ese borde, el compensador se evalúa sobre una \textbf{malla de 27 plantas} (\fich{tools/sim/robust.py}), que combina:
+\begin{itemize}
+  \item $b \in \{0,9;\ 1,15;\ 1,3\}\times b_{nom}$
+  \item $\zeta_r \in \{0,5;\ 1;\ 1,5\}\times\zeta_{r,nom}$
+  \item $f_r \in \{0,85;\ 1;\ 1,15\}\times f_{r,nom}$
+\end{itemize}
+Cada simulación dura \SI{14}{\second}, con \SI{1}{\milli\second} de retardo y ruido de 1 cuenta. Se mide si equilibra y, en régimen, la desviación típica de la aceleración pedida. Un compensador solo se da por bueno si \textbf{ninguna} planta de la malla vibra.
+\end{decision}
+
+\section{Elección del compensador}
+
+Se compararon tres familias de soluciones:
+\begin{itemize}
+  \item \textbf{Reducir el ancho de banda del LQR} (subir $R$): menos ganancia a \SI{11}{\hertz}.
+  \item \textbf{Filtro paso bajo} sobre la aceleración pedida: atenúa todo por encima de su corte.
+  \item \textbf{Filtro notch} (elimina banda): atenúa solo alrededor de una frecuencia.
+\end{itemize}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/robust.pdf}
+  \caption{Evaluación de compensadores en la malla de 27 plantas. Izquierda: plantas que consiguen el equilibrio (las 3 que fallan con los mejores compensadores son capturas fallidas por el swing-up, no vibración). Derecha: peor desviación de la aceleración en equilibrio entre todas las plantas. Solo las combinaciones de $R=1$ con notch u observador lento quedan por debajo de \SI{1}{\metre\per\second\squared}.}
+  \label{fig:robust}
+\end{figure}
+
+La \cref{fig:robust} resume el estudio:
+\begin{itemize}
+  \item \textbf{Subir $R$ solo} mejora mucho la mediana: la mayoría de las plantas dejan de vibrar. Pero el peor caso sigue vibrando, con \SI{7}{\metre\per\second\squared}.
+  \item \textbf{Los filtros paso bajo empeoran las cosas}. Para atenuar lo suficiente a \SI{11}{\hertz} tienen que cortar a 4--\SI{8}{\hertz}, y entonces añaden retardo de fase a 1--\SI{3}{\hertz}, donde trabaja el LQR. Con corte a \SI{4}{\hertz} no equilibra \emph{ninguna} planta.
+  \item \textbf{Un notch solo}, con el LQR anterior, tampoco basta: la ganancia del lazo es demasiado alta en un rango más ancho que el del notch.
+  \item \textbf{La combinación $R=1$ más notch} elimina la vibración en \emph{todas} las plantas. El LQR más suave baja la ganancia en general, y el notch quita lo que queda en la zona crítica.
+\end{itemize}
+
+\paragraph{Ajuste fino del notch.} Se probaron varias posiciones y anchuras. La mejor fue \textbf{centro en \SI{12}{\hertz} y $Q=0,7$}, un notch ancho:
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/notch.pdf}
+  \caption{Notch de \SI{12}{\hertz} y $Q=0,7$: módulo y fase. Derecha: espectro de la aceleración pedida en la maqueta, antes (\fich{full\_2}) y después (\fich{full\_3}).}
+  \label{fig:notch}
+\end{figure}
+
+\begin{decision}[centrar el notch a \SI{12}{\hertz} y no en la resonancia (\SI{14,5}{\hertz})]
+La intuición dice que el notch debería ir en la frecuencia de resonancia. Pero lo que hay que eliminar es la \emph{oscilación del lazo cerrado}, que aparece entre 10,7 y \SI{12,6}{\hertz}, por debajo de la resonancia, que es donde la fase acumulada llega a \ang{-180}. Un notch en \SI{12}{\hertz} atenúa $\times0,16$ a \SI{10,7}{\hertz} y $\times0,07$ a \SI{11,4}{\hertz}. Además, por encima de su centro un notch \emph{adelanta} fase (\ang{+75} a \SI{14,5}{\hertz}), lo cual ayuda en la propia resonancia. Con $Q=0,7$ es lo bastante ancho para cubrir toda la banda incierta de la malla.
+\end{decision}
+
+\subsection{Validación por Monte Carlo}
+
+Con 100 plantas aleatorias (\fich{tools/sim/mc\_res.py}), todos los parámetros se sortean a la vez: carro, péndulo, resonancia, rozamientos, error de cero de $\pm\ang{1}$ y retardo de 1--\SI{3}{\milli\second}.
+
+\begin{table}[ht]
+  \centering\footnotesize\setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    \textbf{Configuración} & \textbf{Equilibra} & \textbf{Desv. de $a$ [m/s²]} & \textbf{Vibran} & \textbf{$\theta$} \\
+     & & \textbf{mediana / p90 / peor} & & \textbf{mediana} \\
+    \midrule
+    Anterior ($R=0,2$) & 92/100 & 6,30 / 7,99 / 8,24 & 51 & \ang{2,00} \\
+    $R=1$ + notch 13 Hz, $Q$ 1 & 96/100 & 0,20 / 0,40 / 3,78 & 1 & \ang{0,68} \\
+    $R=1$ + observador a 10 Hz & 96/100 & 0,20 / 0,44 / 0,65 & 0 & \ang{0,90} \\
+    \textbf{$R=1$ + notch 12 Hz, $Q$ 0,7} & \textbf{96/100} & \textbf{0,20 / 0,39 / 0,54} & \textbf{0} & \textbf{\ang{0,83}} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Monte Carlo con resonancia. ``Vibran'' cuenta los casos con una desviación de $a$ mayor que \SI{1}{\metre\per\second\squared}.}
+  \label{tab:mcres}
+\end{table}
+
+Con el control anterior, \textbf{la mitad de las plantas plausibles vibraban}: la maqueta no era un caso raro. Con el compensador elegido no vibra ninguna, y el peor caso queda en \SI{0,54}{\metre\per\second\squared}.
+
+\section{Implementación}
+
+El notch se implementa como un \textbf{biquad} en forma directa II transpuesta. Los coeficientes se calculan con \texttt{scipy.signal.iirnotch(12, 0.7, fs=1000)} y \fich{gen\_header.py} los vuelca a \fich{pend\_gains.h}:
+
+\begin{lstlisting}
+static float notch_step(float x)          /* forma directa II transpuesta */
+{
+    float y = PG_NB0 * x + nz0;
+    nz0 = PG_NB1 * x - PG_NA1 * y + nz1;
+    nz1 = PG_NB2 * x - PG_NA2 * y;
+    return y;
+}
+static void notch_reset(float y)          /* régimen permanente con entrada constante y */
+{
+    nz1 = PG_NB2 * y - PG_NA2 * y;
+    nz0 = PG_NB1 * y - PG_NA1 * y + nz1;
+}
+\end{lstlisting}
+
+\begin{decision}[inicializar el filtro en la captura]
+El notch solo actúa en equilibrio, sobre la salida del LQR. En el instante de la captura, la aceleración salta del valor del swing-up al del LQR. Si el filtro arrancara con estado nulo, ese escalón produciría un transitorio oscilante a \SI{12}{\hertz}, justo lo que se quiere evitar. Por eso, al capturar, el estado se inicializa al \emph{régimen permanente} correspondiente a la última aceleración aplicada (\texttt{notch\_reset(a\_prev)}): para el filtro, ``siempre ha estado ahí''. La forma directa II transpuesta se elige porque es numéricamente robusta en \texttt{float}.
+\end{decision}
+
+\section{Resultado en la maqueta}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/full23_time.pdf}
+  \caption{Tres segundos de equilibrio antes (\fich{full\_2}) y después (\fich{full\_3}) del cambio: aceleración pedida y duty.}
+  \label{fig:full23}
+\end{figure}
+
+\begin{table}[ht]
+  \centering\small
+  \begin{tabular}{lccc}
+    \toprule
+     & \fich{full\_1} (inicial) & \fich{full\_2} (integral) & \textbf{\fich{full\_3} ($R=1$ + notch)} \\
+    \midrule
+    Desv. de la aceleración pedida & \SI{5,38}{\metre\per\second\squared} & \SI{3,28}{\metre\per\second\squared} & \textbf{\SI{0,22}{\metre\per\second\squared}} \\
+    Desv. del duty & 0,47 & 0,32 & \textbf{0,08} \\
+    Frecuencia dominante & \SI{12,4}{\hertz} & \SI{10,7}{\hertz} & sin pico de resonancia \\
+    Desv. del ángulo & \ang{1,08} & \ang{0,97} & \textbf{\ang{0,32}} \\
+    Posición media del carro & \SI{+27,9}{\milli\metre} & \SI{0,0}{\milli\metre} & \SI{+0,4}{\milli\metre} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Efecto del compensador en la maqueta.}
+  \label{tab:full123}
+\end{table}
+
+La vibración se redujo \textbf{15 veces} en la aceleración y 6 veces en el duty, y el motor dejó de zumbar (\cref{fig:full23}). El ángulo mejoró de \ang{0,97} a \ang{0,32}: la vibración no solo era molesta, también empeoraba el equilibrio.

@@ -1,0 +1,124 @@
+\chapter{Primeras pruebas: finales de carrera, centrado y recorrido}
+\label{cap:homing}
+
+Los encoders incrementales no saben dónde están al arrancar: cuentan desde 0 a partir del punto en que se encuentren. Antes de controlar nada hay que establecer una \textbf{referencia de posición}. Aquí se elige el punto medio entre los dos finales de carrera, que pasa a ser $x=0$. Este procedimiento se llama \emph{homing}.
+
+\section{Primera prueba: homing en lazo abierto, sin encoder}
+
+La primera prueba se hizo antes de conectar el encoder del motor. El objetivo era doble: comprobar que el motor y el puente funcionaban y que \textbf{los dos finales se detectaban en el sentido correcto}. Sin encoder solo se puede medir \emph{tiempo}, así que la secuencia (\cref{fig:homing}a) es:
+
+\begin{enumerate}
+  \item Duty constante de 0,3 en un sentido hasta pulsar un final (A). Pausa.
+  \item Sentido contrario. Cuando se suelta A arranca el cronómetro, y al pulsar B se para: $T_{A\to B}$.
+  \item Vuelta a A, midiendo $T_{B\to A}$.
+  \item Sale de A otra vez y avanza durante $T_{A\to B}/2$.
+\end{enumerate}
+
+Cada tramo arranca con una rampa de \SI{300}{\milli\second} para no dar tirones.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/homing.pdf}
+  \caption{(a) Homing en lazo abierto: duty aplicado en cada fase. (b) Homing con encoder: la posición recorre el carril a velocidad constante, toca un final, se separa, toca el otro y se centra.}
+  \label{fig:homing}
+\end{figure}
+
+\paragraph{Resultado.} Los dos finales funcionaron. Se pulsó cada uno dos veces y se soltó al alejarse, sin falsas detecciones por el ruido del motor. Además se confirmó que \textbf{el duty negativo lleva a LIM1 y el positivo a LIM2}. Los tiempos fueron \SI{2355}{\milli\second} de ida y \SI{2447}{\milli\second} de vuelta: un \SI{4}{\percent} de diferencia, debida a que el rozamiento es distinto en cada sentido.
+
+\begin{decision}[avanzar $T_{A\to B}/2$ en el mismo sentido]
+El tiempo del centrado se toma del tramo recorrido \emph{en el mismo sentido} en que se mueve el carro al centrar ($A\to B$). Así la asimetría del rozamiento entre sentidos no introduce un error. Aun así, este centrado es aproximado: no hay forma de medir dónde ha quedado el carro, ni de detectar que se ha atascado. Por eso el encoder es imprescindible.
+\end{decision}
+
+\section{Homing con encoder}
+\label{sec:homing-encoder}
+
+Con el encoder conectado, el homing se rehace con medidas de posición y un \textbf{lazo PI de velocidad}. El carro se mueve a una velocidad constante y conocida (\num{800} cuentas/s, unos \SI{8}{\centi\metre\per\second}), y la máquina de estados de la \cref{fig:fsm-homing} hace el resto.
+
+\begin{figure}[ht]
+  \centering
+  \begin{tikzpicture}[>=Stealth,node distance=1.0cm and 1.3cm,
+    est/.style={draw=azul,fill=azul!8,rounded corners=4pt,minimum width=2.0cm,minimum height=0.85cm,font=\small,align=center},
+    fail/.style={est,draw=naranja,fill=naranja!10}]
+    \node[est] (s1) {SEEK1\\$v=-v_h$};
+    \node[est,right=of s1] (b1) {BACK1\\se separa};
+    \node[est,right=of b1] (s2) {SEEK2\\$v=+v_h$};
+    \node[est,right=of s2] (b2) {BACK2\\se separa};
+    \node[est,below=1.3cm of b2] (c) {CENTER\\$v=k_x(x_m-x)$};
+    \node[est,left=of c,fill=verde!10,draw=verde] (d) {DONE\\$x \leftarrow 0$};
+    \node[fail,below=1.3cm of s1] (f) {FAIL\\motor parado};
+    \draw[->] (s1) -- node[above,font=\scriptsize]{final $k$} (b1);
+    \draw[->] (b1) -- node[above,font=\scriptsize]{150 cuentas} (s2);
+    \draw[->] (s2) -- node[above,font=\scriptsize]{otro final} (b2);
+    \draw[->] (b2) -- node[right,font=\scriptsize]{150 cuentas} (c);
+    \draw[->] (c) -- node[above,font=\scriptsize,align=center]{$|e|\le 5$ y quieto\\\SI{300}{\milli\second}} (d);
+    \draw[->,naranja] (s2.south) |- node[pos=0.75,above,font=\scriptsize,align=center]{mismo final, atasco\\o timeout} (f.east);
+  \end{tikzpicture}
+  \caption{Máquina de estados del homing con encoder. Cualquier estado pasa a FAIL si detecta atasco o si se agota su tiempo.}
+  \label{fig:fsm-homing}
+\end{figure}
+
+Detalles que conviene destacar:
+
+\begin{itemize}
+  \item \textbf{Separación (\emph{backoff})}. Tras tocar un final, el carro se aleja \num{150} cuentas antes de buscar el siguiente. Así el final queda liberado, y la búsqueda siguiente no lo confunde con el nuevo final.
+  \item \textbf{Detección de atasco}. Si el duty está saturado (más del \SI{90}{\percent} de su máximo) y la velocidad es menor que el \SI{10}{\percent} de la pedida durante más de \SI{800}{\milli\second}, el carro se ha quedado empujando contra algo. Entonces se para todo. Esta protección detectó el LIM2 mal colocado (\cref{sec:incidencias}): el carro llegaba al tope físico sin que el final saltara.
+  \item \textbf{Comprobación de coherencia}. Si en SEEK2 se pulsa el \emph{mismo} final que en SEEK1, algo está mal (cableado o sentido), y se pasa a FAIL.
+  \item \textbf{Centrado}. Al final se calcula $x_m = (x_{LIM1}+x_{LIM2})/2$. Un lazo proporcional de posición sobre el PI de velocidad lleva el carro allí, con una tolerancia de 5 cuentas. Después \textbf{se reescribe el contador del encoder} para que ese punto sea $x=0$.
+\end{itemize}
+
+El primer homing con encoder terminó con \textbf{1 cuenta de error} (\SI{0,1}{\milli\metre}) en el centrado, y midió los finales en $-2081$ y $+2080$ cuentas desde el centro.
+
+\paragraph{Signo del encoder.} El encoder del motor contaba hacia abajo cuando el duty era positivo. Para que todo el sistema use un convenio coherente ($u>0 \Rightarrow \dot x>0$, hacia LIM2), la lectura se invierte en una sola función: \texttt{enc\_motor()} devuelve \texttt{-TIM2->CNT}. Es mejor corregir el signo \emph{una vez}, en el punto más bajo, que llevar signos negativos por todo el código.
+
+\section{Medida del recorrido}
+\label{sec:recorrido}
+
+Para convertir cuentas a metros hace falta la escala del carro. Se midieron con una regla \SI{43,5}{\centi\metre} entre los puntos donde saltan los dos finales, y se hizo un \textbf{ensayo de 10 idas y venidas} a velocidad constante para medir el mismo recorrido en cuentas (\fich{tools/travel\_test.py}):
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/travel.pdf}
+  \caption{Ensayo de 10 ciclos: posición de disparo de cada final y recorrido total.}
+  \label{fig:travel}
+\end{figure}
+
+\begin{table}[ht]
+  \centering\small
+  \begin{tabular}{lccc}
+    \toprule
+     & \textbf{Media} & \textbf{Desv. típica} & \textbf{Rango} \\
+    \midrule
+    LIM1 [cuentas] & $-2079,9$ & 2,8 & $[-2081, -2072]$ \\
+    LIM2 [cuentas] & $+2080,0$ & 0,5 & $[2079, 2081]$ \\
+    Recorrido [cuentas] & \num{4159,9} & 2,8 & $[4152, 4162]$ \\
+    \bottomrule
+  \end{tabular}
+  \caption{Resultado del ensayo de recorrido.}
+  \label{tab:travel}
+\end{table}
+
+La repetibilidad es excelente: los finales saltan siempre en la misma cuenta, con $\pm 1$ de variación. La única excepción es el ciclo 9, en el que LIM1 saltó 9 cuentas antes. Se toma un recorrido de \textbf{\num{4160} cuentas} $=$ \SI{0,435}{\metre}, es decir:
+\begin{equation}
+  \boxed{\;k_x = \frac{4160}{0,435} = \SI{9563}{cuentas\per\metre}\quad(\SI{0,105}{\milli\metre}/\text{cuenta})\;}
+\end{equation}
+Los finales quedan en $x = \pm\SI{0,2175}{\metre}$ respecto al centro.
+
+\begin{decision}[límite de seguridad del control en $|x| = \SI{0,19}{\metre}$]
+El controlador del péndulo corta el motor si el carro se aleja más de \SI{19}{\centi\metre} del centro. Así queda un margen de \SI{2,75}{\centi\metre} para frenar antes de que actúen los finales, que son la última barrera.
+\end{decision}
+
+\section{Procedimiento de arranque}
+\label{sec:arranque}
+
+Un requisito importante del trabajo fue el \textbf{procedimiento de arranque} sobre la maqueta real. La orden \cmd{run} lo ejecuta entero y siempre igual:
+
+\begin{enumerate}
+  \item \textbf{Homing completo}: un extremo, luego el otro, y centrado. Ese punto es $x=0$.
+  \item \textbf{Esperar a que la varilla deje de oscilar}. El movimiento del homing la balancea. Se espera a que el encoder del péndulo se mantenga \SI{3}{\second} seguidos dentro de $\pm2$ cuentas ($\pm\ang{0,3}$), con un tiempo máximo de \SI{60}{\second}.
+  \item \textbf{Tomar esa posición como ``abajo''}. El contador del péndulo se pone a 0, así que $\varphi=0$ es la varilla colgando.
+  \item \textbf{Arrancar el control}: swing-up y, al llegar arriba, equilibrio.
+\end{enumerate}
+
+\begin{decision}[el cero del péndulo se toma en cada arranque]
+El encoder del péndulo es incremental, de modo que su cero hay que fijarlo en cada arranque. La forma más fiable es usar la gravedad: una varilla en reposo cuelga en la vertical. Esto tiene un límite que aparecerá más adelante (\cref{sec:integral}): el rozamiento seco del eje puede dejarla parada hasta unos \ang{0,6} fuera de la vertical exacta, y ese error se arrastra al ángulo de equilibrio arriba.
+\end{decision}

@@ -1,0 +1,65 @@
+\chapter{Primeras pruebas completas en la maqueta}
+\label{cap:maqueta}
+
+\section{Primera prueba: funciona, pero con dos defectos}
+
+La primera prueba completa (\fich{logs/full\_1.csv}) salió bien a la primera. El péndulo subió, fue capturado a los \SI{1,63}{\second} (la simulación daba \SI{1,60}{\second}) y se mantuvo en equilibrio \SI{29,5}{\second}, hasta que se paró a mano. Sin embargo, el registro mostró dos defectos (\cref{fig:full12}):
+
+\begin{enumerate}
+  \item \textbf{El carro se quedaba desplazado} \SI{+27,9}{\milli\metre} del centro de forma permanente.
+  \item \textbf{Vibraba a \SI{12,4}{\hertz}}: la aceleración pedida oscilaba con una desviación típica de \SI{5,4}{\metre\per\second\squared} y el duty con una de 0,47. Era un \emph{ciclo límite}, una oscilación sostenida de amplitud constante, y el motor zumbaba.
+\end{enumerate}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/full12.pdf}
+  \caption{Primeras pruebas completas. Arriba: \SI{1}{\second} de aceleración pedida en equilibrio, con una vibración sostenida en ambos casos. Abajo izquierda: espectro (pico a \SI{12,4}{\hertz} en \fich{full\_1} y a \SI{10,7}{\hertz} en \fich{full\_2}). Abajo derecha: posición del carro, desplazada \SI{28}{\milli\metre} en \fich{full\_1} y centrada en \fich{full\_2} gracias a la acción integral.}
+  \label{fig:full12}
+\end{figure}
+
+\section{Desplazamiento del carro: error del cero y acción integral}
+\label{sec:integral}
+
+\paragraph{Diagnóstico.} El cero del ángulo se toma con la varilla quieta abajo (\cref{sec:arranque}). Pero el rozamiento seco del eje, $f_c$, puede dejarla parada a una pequeña distancia $\delta$ de la vertical real. Para frenar desde \ang{0} hace falta que la componente de la gravedad supere el rozamiento: $\omega_0^2\sin\delta < f_c$, es decir, $|\delta| < f_c/\omega_0^2 \approx \SI{0,010}{\radian} \approx \ang{0,6}$. El controlador ``cree'' que la vertical está en $\theta=0$ cuando en realidad está en $\theta=\delta$.
+
+Para mantener la varilla en la vertical real, el LQR necesita $a=0$ en régimen, y eso exige:
+\begin{equation}
+  k_x\,x_\infty + k_\theta\,\delta = 0 \quad\Rightarrow\quad x_\infty = -\frac{k_\theta}{k_x}\,\delta = -\frac{69,4}{33,8}\,\delta \approx -2,05\,\delta
+\end{equation}
+Un error de \ang{0,8} da \SI{29}{\milli\metre}: justo lo medido. Así que el carro \emph{no puede} estar centrado mientras haya un error de cero. Es un error estacionario clásico.
+
+\paragraph{Solución: acción integral sobre $x$.} Se amplía el estado con la integral de la posición, $\xi = \int x\,dt$, y se diseña el LQR sobre el sistema aumentado con un peso $Q_\xi=20$:
+\begin{equation}
+  a = -(k_x x + k_v v + k_\theta\theta + k_\omega\omega + k_\xi\,\xi), \qquad \xi_{k+1} = \mathrm{sat}_{\xi_{\max}}(\xi_k + T_s\,\hat x_k)
+\end{equation}
+En régimen, $x=0$ (si no, $\xi$ seguiría creciendo), y la integral aporta lo que antes aportaba el desplazamiento: $k_\xi\xi_\infty = -k_\theta\delta$.
+
+\begin{leccion}[: el límite del integrador]
+La primera versión limitaba la integral a $\xi_{\max}=\SI{0,05}{\metre\second}$, como protección contra el \emph{windup}. En la maqueta el carro seguía desplazado. La cuenta lo explica: con las ganancias de entonces ($k_\theta=-48,6$, $k_\xi=-9,83$), cada grado de error de cero necesita $\xi = k_\theta\,\delta/k_\xi = \SI{0,086}{\metre\second}$, así que el límite solo cubría \ang{0,6}, justo en el borde de lo que puede ocurrir. Se subió a $\xi_{\max}=\SI{0,2}{\metre\second}$, que cubre unos \ang{2,3} con aquellas ganancias y \ang{1,4} con las finales. Antes de fijar un límite de saturación hay que calcular \emph{qué valor necesita alcanzar} la variable en el peor caso razonable.
+\end{leccion}
+
+Además, el integrador se pone a cero en cada captura, para que no arrastre lo acumulado en un intento anterior.
+
+\section{La vibración: primer intento}
+
+\paragraph{Hipótesis inicial.} La vibración a \SI{12,4}{\hertz} podía venir de un lazo interno demasiado agresivo o de un LQR con demasiado ancho de banda, combinados con retardos no modelados. En la simulación se exploró el efecto de $k_v$, de $R$ y del retardo (\fich{tune\_kv.py}, \fich{tune\_delay.py}). Se adoptó un compromiso:
+\begin{itemize}
+  \item Lazo interno más suave: $k_v$ pasa de $10/K$ a $3/K$.
+  \item LQR menos agresivo: $R$ pasa de 0,05 a 0,2.
+\end{itemize}
+
+\paragraph{Resultado (\fich{full\_2}).} El carro quedó centrado, con \SI{0,0}{\milli\metre} de media gracias a la integral. La vibración bajó un \SI{40}{\percent} (desviación de $a$ de 5,4 a \SI{3,3}{\metre\per\second\squared}) y su frecuencia pasó a \SI{10,7}{\hertz}, pero \textbf{no desapareció}.
+
+\section{Análisis: ¿de dónde sale la vibración?}
+
+Con el registro de \fich{full\_2} se analizó la vibración paso a paso:
+
+\begin{enumerate}
+  \item \textbf{¿Sigue el carro la aceleración pedida a \SI{10,7}{\hertz}?} Sí. Comparando la aceleración real (segunda derivada de $x$) con la pedida, el carro da el \SI{90}{\percent} de la amplitud con solo \SI{0,8}{\milli\second} de retraso. El lazo interno no es el problema.
+  \item \textbf{¿Responde el péndulo como predice el modelo?} No. A \SI{10,7}{\hertz}, la varilla oscilaba \textbf{2,5 veces más} de lo que daba el modelo \eqref{eq:pendulo}, y con un \textbf{desfase de \ang{-32}} que un péndulo rígido no puede producir.
+  \item \textbf{¿Reproduce el simulador la vibración?} No. Con el modelo nominal, incluso con retardos y ruido, el lazo era estable y tranquilo.
+\end{enumerate}
+
+\begin{decision}[medir antes de compensar]
+La conclusión era que \textbf{faltaba algo en el modelo}, algo que afecta a la relación entre la aceleración del carro y el ángulo de la varilla en torno a 10--15 Hz. Se podría haber probado filtros a ciegas hasta que la vibración desapareciera, pero un filtro mal colocado puede empeorar las cosas, porque añade retardo justo donde no hay margen. Se decidió \textbf{medir la respuesta en frecuencia} de la planta e incorporar al modelo lo que faltara. Es el tema del siguiente capítulo.
+\end{decision}

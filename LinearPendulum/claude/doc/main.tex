@@ -1,0 +1,137 @@
+% Péndulo invertido lineal sobre carro: memoria del desarrollo completo
+% Compilar desde doc/:   pdflatex main && pdflatex main      (o:  make)
+% Las figuras se regeneran desde la raíz del proyecto con:  python3 doc/figs/make_figs.py
+\documentclass[11pt,a4paper,oneside]{report}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[spanish,es-noshorthands,es-tabla]{babel}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[a4paper,margin=2.5cm,headheight=14pt]{geometry}
+\usepackage{amsmath,mathtools,amssymb,bm}
+\usepackage{graphicx}
+\usepackage{booktabs,tabularx,multirow,array}
+\usepackage{siunitx}
+\sisetup{output-decimal-marker={,}, group-separator={.}, group-minimum-digits=5, per-mode=symbol}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[most]{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc,fit,backgrounds,decorations.pathmorphing,patterns}
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=4pt}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf,margin=0.5cm}
+\usepackage{subcaption}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\usepackage[spanish,noabbrev]{cleveref}
+\crefname{figure}{figura}{figuras}
+\crefname{table}{tabla}{tablas}
+\crefname{section}{sección}{secciones}
+\crefname{chapter}{capítulo}{capítulos}
+\crefname{equation}{ecuación}{ecuaciones}
+\crefname{appendix}{apéndice}{apéndices}
+
+% ---------------------------------------------------------------- colores y cajas
+\definecolor{azul}{HTML}{1F5AA6}
+\definecolor{naranja}{HTML}{D0612A}
+\definecolor{verde}{HTML}{2F8F5B}
+\definecolor{gris}{HTML}{555555}
+\definecolor{fondo}{HTML}{F5F7FA}
+
+\newtcolorbox{decision}[1][]{enhanced,breakable,colback=azul!4,colframe=azul!70!black,
+  fonttitle=\bfseries\small,title={Decisión: #1},left=6pt,right=6pt,top=4pt,bottom=4pt,boxrule=0.6pt,arc=2pt}
+\newtcolorbox{leccion}[1][]{enhanced,breakable,colback=naranja!5,colframe=naranja!80!black,
+  fonttitle=\bfseries\small,title={Lección aprendida#1},left=6pt,right=6pt,top=4pt,bottom=4pt,boxrule=0.6pt,arc=2pt}
+\newtcolorbox{practica}[1][]{enhanced,breakable,colback=verde!5,colframe=verde!70!black,
+  fonttitle=\bfseries\small,title={Para el alumno#1},left=6pt,right=6pt,top=4pt,bottom=4pt,boxrule=0.6pt,arc=2pt}
+
+% ---------------------------------------------------------------- código
+\lstdefinestyle{c}{language=C,basicstyle=\ttfamily\footnotesize,keywordstyle=\color{azul}\bfseries,
+  commentstyle=\color{gris}\itshape,stringstyle=\color{naranja},numbers=left,numberstyle=\tiny\color{gris},
+  frame=single,framerule=0.3pt,rulecolor=\color{gris!40},backgroundcolor=\color{fondo},
+  breaklines=true,columns=fullflexible,keepspaces=true,xleftmargin=1.5em,framexleftmargin=1.5em,
+  literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1 {ñ}{{\~n}}1 {Á}{{\'A}}1 {É}{{\'E}}1
+           {Ó}{{\'O}}1 {ü}{{\"u}}1 {²}{{\textsuperscript{2}}}1 {·}{{$\cdot$}}1 {→}{{$\to$}}1 {θ}{{$\theta$}}1 {°}{{$^\circ$}}1}
+\lstdefinestyle{py}{style=c,language=Python}
+\lstdefinestyle{sh}{style=c,language=bash,numbers=none}
+\lstset{style=c}
+
+% ---------------------------------------------------------------- macros
+\newcommand{\duty}{u}
+\newcommand{\cmd}[1]{\texttt{#1}}
+\newcommand{\fich}[1]{\texttt{\small #1}}
+\newcommand{\TS}{T_s}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\nouppercase{\leftmark}}
+\fancyhead[R]{\small Péndulo invertido lineal}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\setcounter{secnumdepth}{2}
+\setcounter{tocdepth}{1}
+
+\begin{document}
+
+% ---------------------------------------------------------------- portada
+\begin{titlepage}
+  \centering
+  \vspace*{2cm}
+  {\Large Sistemas de Control\par}
+  \vspace{1.5cm}
+  {\rule{\linewidth}{0.8pt}\par\vspace{0.4cm}}
+  {\Huge\bfseries Péndulo invertido lineal sobre carro\par}
+  \vspace{0.4cm}
+  {\Large Del cableado al control óptimo: memoria del desarrollo completo\par}
+  {\rule{\linewidth}{0.8pt}\par}
+  \vspace{1.5cm}
+  \begin{tikzpicture}[scale=1.15]
+    % carril
+    \draw[thick,gris] (-3.6,0) -- (3.6,0);
+    \fill[gris!30] (-3.8,-0.25) rectangle (-3.6,0.45);
+    \fill[gris!30] (3.6,-0.25) rectangle (3.8,0.45);
+    % carro
+    \draw[fill=azul!20,draw=azul,thick,rounded corners=2pt] (-0.7,0.05) rectangle (0.7,0.55);
+    \fill[gris] (-0.45,0.05) circle (0.09) (0.45,0.05) circle (0.09);
+    % péndulo
+    \draw[line width=2.2pt,naranja] (0,0.55) -- ++(80:2.6);
+    \fill[naranja!80!black] (0,0.55) circle (0.08);
+    \draw[dashed,gris] (0,0.55) -- (0,3.4);
+    \draw[->,gris] (0,2.4) arc (90:80:1.85) node[midway,above] {\footnotesize $\theta$};
+    \draw[->,thick,azul] (0,-0.6) -- (1.1,-0.6) node[right] {\footnotesize $x$};
+    \node[gris,font=\footnotesize] at (-3.7,-0.55) {LIM1};
+    \node[gris,font=\footnotesize] at (3.7,-0.55) {LIM2};
+  \end{tikzpicture}
+  \vfill
+  {\large NUCLEO-F446RE \quad$\cdot$\quad X-NUCLEO-IHM04A1 (L6206) \quad$\cdot$\quad motor DC 12\,V\par}
+  {\large encoder del carro \quad$\cdot$\quad encoder Omron E6B2-CWZ6C (600 CPR) \quad$\cdot$\quad 2 finales de carrera\par}
+  \vspace{1cm}
+  {\large Diciembre de 2026\par}
+\end{titlepage}
+
+\pagenumbering{roman}
+\tableofcontents
+\clearpage
+\pagenumbering{arabic}
+
+\include{capitulos/01_introduccion}
+\include{capitulos/02_hardware}
+\include{capitulos/03_firmware}
+\include{capitulos/04_homing}
+\include{capitulos/05_identificacion}
+\include{capitulos/06_arquitectura}
+\include{capitulos/07_swingup}
+\include{capitulos/08_lqr}
+\include{capitulos/09_maqueta}
+\include{capitulos/10_resonancia}
+\include{capitulos/11_refinamiento}
+\include{capitulos/12_conclusiones}
+
+\appendix
+\include{capitulos/A_referencia}
+
+\end{document}

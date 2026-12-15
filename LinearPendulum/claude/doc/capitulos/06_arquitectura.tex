@@ -1,0 +1,127 @@
+\chapter{Arquitectura del controlador}
+\label{cap:arquitectura}
+
+Este capítulo presenta la estructura general del controlador antes de detallar el swing-up (\cref{cap:swingup}) y el equilibrio (\cref{cap:lqr}). La idea central es la \textbf{cascada}. Un lazo interno rápido hace que el carro obedezca una \emph{aceleración} pedida, y los lazos externos (swing-up y LQR) solo deciden qué aceleración pedir.
+
+\begin{figure}[ht]
+  \centering
+  \begin{tikzpicture}[>=Stealth,font=\small,
+    blk/.style={draw,thick,rounded corners=2pt,minimum height=1.0cm,align=center,fill=white},
+    sum/.style={draw,circle,inner sep=1.5pt}]
+    \node[blk,fill=azul!8] (fsm) at (0,0) {Máquina\\de estados};
+    \node[blk,fill=azul!8] (sw) at (2.9,0.95) {Swing-up\\(energía)};
+    \node[blk,fill=azul!8] (lqr) at (2.9,-0.95) {LQR + integral\\+ notch};
+    \node[blk,fill=naranja!10] (inner) at (6.6,0) {Lazo de\\aceleración};
+    \node[blk,fill=gris!10] (motor) at (9.4,0) {Puente H\\+ carro};
+    \node[blk,fill=gris!10] (pend) at (12.0,0) {Péndulo};
+    \node[blk,fill=verde!10] (obs) at (6.6,-2.6) {Observadores\\$\hat x,\hat v,\hat\varphi,\hat\omega$};
+    \draw[->] (fsm) |- (sw);
+    \draw[->] (fsm) |- (lqr);
+    \draw[->] (sw) -| node[pos=0.25,above,font=\scriptsize]{$a^*$} (4.8,0.15) -- (inner.west|-0,0.15);
+    \draw[->] (lqr) -| (4.8,-0.15) -- (inner.west|-0,-0.15);
+    \draw[->] (inner) -- node[above]{$u$} (motor);
+    \draw[->] (motor) -- node[above]{$a$} (pend);
+    \draw[->] (motor.south) -- ++(0,-0.6) node[right,font=\scriptsize]{enc. carro} |- (obs.east);
+    \draw[->] (pend.south) |- ([yshift=-0.25cm]obs.east) node[pos=0.25,right,font=\scriptsize]{enc. péndulo};
+    \draw[->] (obs.west) -| node[pos=0.25,below,font=\scriptsize]{estado estimado} (fsm.south);
+    \draw[->] (obs.north) -- node[right,font=\scriptsize]{$\hat v$} (inner.south);
+    \draw[->,dashed,gris] (inner.north) -- ++(0,0.6) -| node[pos=0.25,above,font=\scriptsize]{$a^*$ (predicción)} (obs.north west);
+  \end{tikzpicture}
+  \caption{Estructura del controlador, que se ejecuta a \SI{1}{\kilo\hertz}. La máquina de estados elige entre swing-up y LQR. Cualquiera de los dos pide una aceleración $a^*$, que el lazo interno convierte en duty. Los observadores estiman el estado completo a partir de las cuentas de los encoders.}
+  \label{fig:arquitectura}
+\end{figure}
+
+\section{Lazo interno de aceleración}
+\label{sec:lazointerno}
+
+El objetivo es que la aceleración real del carro siga a la pedida, $a^*$. Se combinan dos acciones:
+
+\paragraph{Prealimentación por inversión del modelo.} De \eqref{eq:carro}, para obtener una aceleración $\dot v = a^*$ a una velocidad $v$, el duty necesario es:
+\begin{equation}
+  u_{ff} = \frac{\tau\,a^* + v}{K} + u_0\,\mathrm{sgn}(v)
+\end{equation}
+Es decir, la parte que acelera la inercia ($\tau a^*/K$), la que vence la ``fricción viscosa'' equivalente de la fuerza contraelectromotriz ($v/K$) y la que compensa el rozamiento seco ($u_0\,\mathrm{sgn}\,v$).
+
+\paragraph{Realimentación de velocidad.} El modelo no es perfecto, así que conviene corregir los errores. Se integra la aceleración pedida para obtener una velocidad de referencia, $v_{ref} \mathrel{+}= T_s\,a^*$, y se corrige la diferencia con la velocidad estimada:
+\begin{equation}
+  \boxed{\;u = \frac{\tau a^* + v_{ref}}{K} + u_0\tanh\!\Big(\frac{v_{ref}}{100}\Big) + k_v\,(v_{ref}-\hat v)\;}
+  \label{eq:lazointerno}
+\end{equation}
+
+Tres detalles de diseño:
+\begin{itemize}
+  \item Se usa $v_{ref}$ en lugar de $\hat v$ dentro de la prealimentación. Así esta no depende de la medida (que tiene ruido y retardo), y el término de realimentación queda separado.
+  \item El signo del rozamiento seco se suaviza con $\tanh(v/100)$, que pasa de $-1$ a $+1$ en unas $\pm100$ cuentas/s. Con un $\mathrm{sgn}$ puro, la compensación conmutaría bruscamente con el ruido cada vez que la velocidad pasa por cero.
+  \item \textbf{Anti-windup}: si el duty se satura ($|u|>0,95$), $v_{ref}$ se iguala a la velocidad medida. Así la referencia no se aleja de la realidad mientras el motor no puede seguirla.
+\end{itemize}
+
+\begin{decision}[ganancia de velocidad $k_v = 3/K$]
+Con $k_v = 10/K$, en la maqueta apareció una vibración de \SI{12,4}{\hertz} (\cref{cap:maqueta}), así que se redujo a $k_v=3/K$. Así, un error de velocidad de \num{1000} cuentas/s (\SI{10}{\centi\metre\per\second}) añade 0,37 de duty. El lazo de aceleración sigue funcionando bien porque la mayor parte del trabajo la hace la prealimentación. Medido en la maqueta, el carro da el \SI{90}{\percent} de la aceleración pedida con unos \SI{0,8}{\milli\second} de retraso.
+\end{decision}
+
+\section{Observadores}
+\label{sec:observadores}
+
+El LQR necesita las velocidades $v$ y $\omega$, pero los encoders solo dan posiciones cuantificadas. Derivar directamente da un ruido inaceptable. Por ejemplo, una cuenta del péndulo en \SI{1}{\milli\second} equivale a \SI{2,6}{\radian\per\second}. Una derivada filtrada introduciría retardo.
+
+La solución es un \textbf{observador predictor-corrector} para cada eje. En cada tick:
+\begin{enumerate}
+  \item \textbf{Predicción} con el modelo, usando la aceleración que se acaba de pedir. Para el carro es un doble integrador con aceleración conocida $a^*$. Para el péndulo es el modelo no lineal \eqref{eq:pendulo} completo:
+  \begin{equation}
+    \hat\varphi^- = \hat\varphi + T_s\hat\omega + \tfrac12 T_s^2\alpha, \qquad \hat\omega^- = \hat\omega + T_s\alpha,\qquad
+    \alpha = -\omega_0^2\sin\hat\varphi - c\hat\omega - b\,a^*\cos\hat\varphi
+  \end{equation}
+  \item \textbf{Corrección} con el error de medida $e = \varphi_{medido}-\hat\varphi^-$:
+  \begin{equation}
+    \hat\varphi = \hat\varphi^- + \ell_1 e, \qquad \hat\omega = \hat\omega^- + \ell_2 e
+  \end{equation}
+\end{enumerate}
+
+\paragraph{Elección de las ganancias.} La dinámica del error es $\bm e_{k+1} = (I - L C)\,\Phi\,\bm e_k$, con $\Phi=\begin{psmallmatrix}1&T_s\\0&1\end{psmallmatrix}$, $C=(1\;0)$ y $L=(\ell_1\;\ell_2)^T$. Su polinomio característico es $z^2-(2-\ell_1-T_s\ell_2)z+(1-\ell_1)$. Imponiendo un polo doble en $z=p=e^{-\omega_o T_s}$:
+\begin{equation}
+  \ell_1 = 1-p^2, \qquad \ell_2 = \frac{2-\ell_1-2p}{T_s}
+\end{equation}
+Se eligió un ancho de banda $\omega_o = 2\pi\cdot\SI{25}{\hertz}$ para el carro ($\ell_1=0,270$, $\ell_2=21,1$) y $2\pi\cdot\SI{20}{\hertz}$ para el péndulo ($\ell_1=0,222$, $\ell_2=13,9$).
+
+\begin{decision}[ancho de banda de los observadores]
+El ancho de banda es un compromiso. Si es mayor, el observador sigue mejor los cambios, pero deja pasar más ruido de cuantificación. Si es menor, filtra más, pero añade retardo de fase al lazo. Una regla práctica es que el observador sea entre 3 y 5 veces más rápido que el lazo que alimenta. Aquí el polo más rápido del LQR está en unos \SI{14}{\radian\per\second} (\SI{2,3}{\hertz}), y el observador está a \SIrange{20}{25}{\hertz}. Además, la predicción \emph{con modelo} hace que, si el modelo es bueno, el observador casi no necesite corregir. El retardo efectivo es mucho menor que el de un filtro de la misma banda.
+\end{decision}
+
+\section{Máquina de estados}
+
+\begin{figure}[ht]
+  \centering
+  \begin{tikzpicture}[>=Stealth,font=\small,node distance=2.4cm,
+    est/.style={draw=azul,fill=azul!8,rounded corners=4pt,minimum width=2.4cm,minimum height=0.9cm,align=center}]
+    \node[est,fill=gris!10,draw=gris] (h) {HOME\\+ SETTLE};
+    \node[est,right=of h] (s) {SWING\\(energía)};
+    \node[est,right=3.4cm of s,fill=verde!10,draw=verde] (b) {BALANCE\\(LQR)};
+    \node[est,below=1.4cm of s,fill=naranja!10,draw=naranja] (f) {FAULT\\motor parado};
+    \draw[->] (h) -- node[above,font=\scriptsize,align=center]{varilla quieta\\$\varphi\leftarrow 0$} (s);
+    \draw[->] ([yshift=0.15cm]s.east) -- node[above,font=\scriptsize]{$|\theta|<\ang{20}$ y $|\omega|<\SI{4}{\radian\per\second}$} ([yshift=0.15cm]b.west);
+    \draw[->] ([yshift=-0.15cm]b.west) -- node[below,font=\scriptsize]{$|\theta|>\ang{40}$} ([yshift=-0.15cm]s.east);
+    \draw[->,naranja] (s) -- node[left,font=\scriptsize]{$|\hat x|>\SI{0,19}{\metre}$} (f);
+    \draw[->,naranja] (b) |- node[pos=0.25,right,font=\scriptsize,align=left]{$|\hat x|>\SI{0,19}{\metre}$\\o final pulsado} (f);
+  \end{tikzpicture}
+  \caption{Estados del controlador del péndulo dentro del modo \cmd{run}.}
+  \label{fig:fsm}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{Captura}: se pasa al LQR cuando la varilla está a menos de \ang{20} de la vertical y gira a menos de \SI{4}{\radian\per\second}. La ventana de ángulo es lo bastante amplia para no tener que ``acertar'' la vertical. La de velocidad evita capturar un péndulo que pasa por arriba demasiado rápido para frenarlo. En el \cref{sec:captura-ventana} se comprueba que estrecharla no mejora nada.
+  \item \textbf{Pérdida}: si en equilibrio se superan los \ang{40}, se vuelve al swing-up, que intentará subirlo otra vez. Hay histéresis entre \ang{20} y \ang{40}, así que no hay conmutaciones repetidas en la frontera.
+  \item \textbf{Fallo}: si el carro supera $\pm\SI{19}{\centi\metre}$ o se pulsa un final, el motor se para y el control termina.
+\end{itemize}
+
+\section{Una sola implementación de referencia}
+\label{sec:referencia}
+
+\begin{decision}[el controlador se escribe dos veces, y se comprueba que son idénticos]
+El controlador existe en Python (\fich{tools/sim/ctrl.py}), donde se diseña, se simula y se hacen los estudios de robustez, y en C (\fich{Core/Src/pendulum.c}), que es lo que se ejecuta en la placa. Una diferencia entre los dos invalidaría todas las simulaciones, así que se tomaron tres medidas:
+\begin{itemize}
+  \item El C es una \textbf{traducción línea a línea} del Python, con las mismas variables y en el mismo orden.
+  \item Las ganancias no se copian a mano: \fich{gen\_header.py} \textbf{genera} \fich{pend\_gains.h} desde el diseño en Python.
+  \item \fich{sim\_c.py} compila \fich{pendulum.c} para el PC como biblioteca compartida, la carga con \texttt{ctypes} y la ejecuta \textbf{en el mismo simulador} que la versión Python. Las dos trayectorias deben coincidir: misma captura (con \SI{1}{\milli\second} de diferencia a lo sumo) y diferencias de ángulo del orden de milésimas de radián, debidas a la precisión \texttt{float} frente a \texttt{double}.
+\end{itemize}
+Así, lo que se valida en simulación es exactamente lo que se graba en la placa.
+\end{decision}

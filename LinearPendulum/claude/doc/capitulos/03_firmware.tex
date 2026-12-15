@@ -1,0 +1,110 @@
+\chapter{Firmware base}
+\label{cap:firmware}
+
+Este capítulo describe la infraestructura sobre la que se construye todo lo demás: cómo se aplica tensión al motor, cómo se protegen los extremos, cómo se organiza el tiempo real y cómo se comunica la placa con el PC. Ninguna de estas piezas es control en sentido estricto, pero sin ellas no se puede ni medir ni probar.
+
+\section{Herramientas}
+
+Se reutiliza la cadena de compilación de la práctica anterior: HAL de ST, \texttt{arm-none-eabi-gcc} con \texttt{Makefile}, y grabación con \texttt{openocd} mediante \cmd{make flash}. No hace falta un IDE: todo se hace desde la línea de órdenes y es reproducible.
+
+\section{Accionamiento del motor}
+
+\subsection{PWM signo-magnitud a \SI{20}{\kilo\hertz}}
+
+El L6206 tiene dos entradas por puente, IN1 e IN2. Se usa el esquema \textbf{signo-magnitud}: según el signo del duty pedido, una entrada recibe el PWM y la otra se mantiene a 0. Con las dos a 0, el puente cortocircuita el motor (freno).
+
+\begin{lstlisting}
+static void bridge_write(float u)          /* u en [-1, 1] */
+{
+    uint32_t ccr = (uint32_t)(fabsf(u) * (PWM_ARR + 1u) + 0.5f);
+    if (u >= 0.0f) { SET_COMPARE(CH2, 0);  SET_COMPARE(CH1, ccr); }
+    else           { SET_COMPARE(CH1, 0);  SET_COMPARE(CH2, ccr); }
+}
+\end{lstlisting}
+
+\begin{decision}[\SI{20}{\kilo\hertz}]
+TIM3 funciona con un reloj de \SI{84}{\mega\hertz}. Con \texttt{ARR = 4199} se obtienen \SI{20}{\kilo\hertz} y \num{4200} niveles de duty, una resolución de sobra. A \SI{20}{\kilo\hertz} el PWM queda por encima del umbral auditivo, así que el motor no pita. Además, la frecuencia es mucho mayor que la constante de tiempo eléctrica del motor, con lo que la corriente es prácticamente continua. Frecuencias mayores aumentarían las pérdidas de conmutación del L6206 sin aportar nada.
+\end{decision}
+
+\begin{leccion}[: EN/OCD en push-pull]
+Las patillas EN/OCD del L6206 son bidireccionales: el chip las lleva a 0 si detecta sobrecorriente. Por eso la tentación es configurarlas en \emph{open-drain}. En esta placa, sin embargo, el puente \textbf{no se habilita} en ese modo, porque el pull-up de la placa no es suficiente. Hay que configurar EN A (PA10) como salida \textbf{push-pull} a 1. Se aprendió en la práctica anterior y se reutiliza aquí.
+\end{leccion}
+
+\subsection{Protección por finales de carrera}
+\label{sec:proteccion}
+
+La protección está en la función de más bajo nivel, \texttt{motor\_set()}, por la que pasa \emph{cualquier} duty que se aplique. Así, ningún modo de control, por defectuoso que sea, puede empujar contra un final pulsado:
+
+\begin{lstlisting}
+float motor_set(float u)
+{
+    int8_t s = (u > 0) ? 1 : (u < 0 ? -1 : 0);
+    for (int i = 0; i < 2; i++)
+        if ((lim_state[i] || limit_raw(i)) && s == lim_dir[i])
+            u = 0.0f, s = 0;     /* bloquea sólo el sentido que va hacia ese final */
+    bridge_write(u);
+    return u;
+}
+\end{lstlisting}
+
+La protección tiene tres capas:
+
+\begin{enumerate}
+  \item \textbf{Interrupción EXTI} en el flanco de subida del pin. Si el duty aplicado va hacia ese final, el puente se pone a 0 \emph{inmediatamente}, sin esperar al tick.
+  \item \textbf{Bloqueo direccional} en cada \texttt{motor\_set()}. Con un final pulsado, el motor puede alejarse de él pero no acercarse. Esto es importante: si se bloqueara cualquier movimiento, el carro quedaría atrapado en el final.
+  \item \textbf{Antirrebote} en el tick de \SI{1}{\kilo\hertz}. El final se da por pulsado tras \SI{3}{\milli\second} seguidos a 1, y por liberado tras \SI{20}{\milli\second} a 0. Es asimétrico a propósito: hay que reaccionar rápido al pulsado y ser prudente al liberar.
+\end{enumerate}
+
+\paragraph{¿Qué sentido lleva a cada final?} En la primera versión, el firmware \emph{aprendía} el sentido de cada final: cuando uno se pulsaba, anotaba el signo del duty aplicado en ese momento. Funcionó hasta que el cable de LIM2 se soltó con el motor en marcha hacia LIM1. LIM2 saltó, el firmware ``aprendió'' que LIM2 estaba en el sentido de LIM1, y bloqueó el sentido equivocado.
+
+\begin{leccion}[: no aprender de lo que puede ser un fallo]
+Se corrigió de dos formas. La primera, los sentidos se \textbf{fijan en el código} una vez verificados en el banco: duty $<0$ lleva a LIM1 y duty $>0$ a LIM2. La segunda, el aprendizaje queda como respaldo, y solo ocurre si el motor estaba empujando en ese momento y si el sentido no coincide con el del otro final. Un final que salta con el motor parado o en un sentido incoherente es un cable suelto, no un tope.
+\end{leccion}
+
+\section{Organización temporal}
+
+\begin{table}[ht]
+  \centering\small
+  \begin{tabular}{llll}
+    \toprule
+    \textbf{Fuente} & \textbf{Prioridad} & \textbf{Frecuencia} & \textbf{Tarea} \\
+    \midrule
+    EXTI9\_5 (finales) & 0 (máxima) & asíncrona & Corte inmediato del puente \\
+    TIM6 (tick) & 1 & \SI{1}{\kilo\hertz} & Encoders, finales, control, registro \\
+    USART2 & 2 & asíncrona & Recepción de órdenes \\
+    bucle principal & --- & --- & Interpretar órdenes, enviar registro y eventos \\
+    \bottomrule
+  \end{tabular}
+  \caption{Interrupciones y tareas.}
+  \label{tab:tiempos}
+\end{table}
+
+\begin{decision}[control a \SI{1}{\kilo\hertz}]
+El péndulo tiene una dinámica inestable con polo en $+\omega_0 \approx \SI{10,7}{\radian\per\second}$, y el lazo cerrado tendrá polos de hasta unos \SI{20}{\radian\per\second}. Una regla práctica es muestrear entre 20 y 50 veces más rápido que el ancho de banda del lazo. \SI{1}{\kilo\hertz} da un margen amplio, y el retardo de un periodo (\SI{1}{\milli\second}) apenas resta fase. El Cortex-M4F con FPU ejecuta todo el controlador (dos observadores, LQR, filtro, lazo interno) en unos pocos microsegundos.
+\end{decision}
+
+\paragraph{Velocidad del carro para el homing.} Para los modos sencillos (homing, consigna de velocidad) la velocidad se estima como la diferencia de posición en una ventana de \SI{20}{\milli\second}. Es simple y robusto, aunque introduce un retardo de unos \SI{10}{\milli\second}. Para el péndulo se usarán observadores (\cref{sec:observadores}), con mucho menos retardo.
+
+\section{Comunicación con el PC}
+
+La UART2 va al ST-LINK, que aparece en el PC como \fich{/dev/ttyACM0}. Funciona a \num{460800} baudios. El protocolo es de texto, una orden por línea, y la placa responde con líneas que empiezan por una letra que indica su tipo:
+
+\begin{itemize}
+  \item \texttt{D,\dots}: muestra del registro: \texttt{t\_ms, pos, pend, vref, vel, u\_x1000, flags}. Durante el control del péndulo se registra a \SI{500}{\hertz}. El campo \texttt{vref} lleva entonces la aceleración pedida ($\times 1000$), y los 4 bits altos de \texttt{flags}, el estado: 8 espera, 9 swing-up, 10 equilibrio y 11 fallo.
+  \item \texttt{H,}, \texttt{E,}, \texttt{L,}, \texttt{R,}, \texttt{C,}, \texttt{P,}, \texttt{Q,}\dots: eventos, como cambio de fase del homing, final pulsado o liberado, centro alcanzado o cambio de estado del control.
+  \item \texttt{P,}/\texttt{Q,} en respuesta a \cmd{pget}: el valor de todos los parámetros.
+\end{itemize}
+
+El registro se almacena en un búfer circular de \num{1024} muestras que llena el tick y vacía el bucle principal. Así la transmisión nunca bloquea el control. Si el búfer se llena, se cuentan las muestras perdidas, en lugar de retrasar el tick.
+
+\begin{decision}[parámetros ajustables en caliente]
+Todos los parámetros del controlador se pueden leer y modificar sin recompilar: \cmd{pget}, \cmd{pset <nombre> <valor>} y \cmd{pdef} (que restaura los valores por defecto). Esto permite, por ejemplo, probar el swing-up con una energía objetivo menor (\cref{sec:swing-pruebas}) o activar y desactivar el notch para comparar. Los valores por defecto salen de \fich{pend\_gains.h}, que se \emph{genera} desde Python. De este modo el diseño y el firmware nunca se desincronizan.
+\end{decision}
+
+La herramienta \fich{tools/lpctl.py} envía órdenes y graba el registro en CSV. Se le pueden indicar condiciones de parada, por texto de evento o por duración. Por ejemplo:
+
+\begin{lstlisting}[style=sh]
+python3 tools/lpctl.py rec -d 60 -u "Q,estado=FALLO" -o logs/full_3.csv --stop run
+\end{lstlisting}
+
+Esta orden lanza \cmd{run}, graba \SI{60}{\second} (o hasta que el control falle), guarda el CSV y envía \cmd{stop} al terminar. La lista completa de órdenes está en el \cref{app:referencia}.

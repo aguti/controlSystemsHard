@@ -1,0 +1,96 @@
+\chapter{Swing-up por control de energía}
+\label{cap:swingup}
+
+\section{Idea}
+
+El carro no puede levantar la varilla de un solo movimiento: tendría que acelerar más que la gravedad durante demasiado recorrido. Lo que sí puede hacer es \textbf{bombear energía} oscilación a oscilación, igual que un niño en un columpio, que empuja en el momento justo de cada vaivén. Cuando la energía del péndulo iguala la que tiene parado en la vertical, el péndulo llega arriba ``solo'', y en ese momento el LQR lo captura.
+
+\section{Energía del péndulo}
+
+Con $\theta=\varphi-\pi$ (0 arriba), se define la energía por unidad de inercia, tomando como cero el péndulo parado en la vertical superior:
+\begin{equation}
+  E = \tfrac12\,\omega^2 + \omega_0^2\,(\cos\theta - 1)
+  \qquad\Rightarrow\qquad
+  E_{\text{arriba, quieto}} = 0, \qquad E_{\text{abajo, quieto}} = -2\omega_0^2
+\end{equation}
+Derivando y sustituyendo la dinámica \eqref{eq:pendulo}, escrita en $\theta$ como $\dot\omega = \omega_0^2\sin\theta - c\,\omega - f_c\,\mathrm{sgn}\,\omega + b\,a\cos\theta$, se obtiene:
+\begin{equation}
+  \dot E = \omega\,\big(\dot\omega - \omega_0^2\sin\theta\big) = \underbrace{b\,a\,\omega\cos\theta}_{\text{control}} \;-\; \underbrace{c\,\omega^2 - f_c|\omega|}_{\text{rozamiento}\;\le 0}
+\end{equation}
+
+Es decir, la aceleración del carro cambia la energía a un ritmo proporcional a $b\,\omega\cos\theta$. Si se elige $a$ con el signo de $b\,\omega\cos\theta$, la energía aumenta.
+
+\section{Ley de control}
+
+\begin{equation}
+  \boxed{\;a^* = \mathrm{sat}_{a_{sw}}\!\Big( k_e\,(E_{ref}-E)\; b\,\omega\cos\theta \Big) \;-\; k_{px}\,\hat x \;-\; k_{dx}\,\hat v\;}
+\end{equation}
+
+\begin{itemize}
+  \item El primer término empuja en el sentido que lleva $E$ hacia $E_{ref}$, con una intensidad proporcional a lo que falta. Con $E<E_{ref}$ aporta energía, y con $E>E_{ref}$ la quita. Sustituyendo, la contribución a $\dot E$ es $k_e(E_{ref}-E)\,b^2\omega^2\cos^2\theta$, cuyo signo es siempre el de $E_{ref}-E$.
+  \item El segundo término, un PD de posición del carro, lo \textbf{mantiene cerca del centro}. Sin él, el bombeo puede hacer que el carro derive hacia un lado.
+  \item Además hay una \textbf{zona blanda}: si $|\hat x|>\SI{13}{\centi\metre}$, se anula cualquier aceleración hacia fuera y se sustituye por un PD más fuerte hacia el interior. El swing-up nunca debe acabar en el corte de \SI{19}{\centi\metre}.
+  \item \textbf{Arranque}: con el péndulo quieto abajo, $\omega=0$ y la ley da $a^*=0$, así que nunca arrancaría. Por eso, los primeros \SI{120}{\milli\second} se aplica un empujón fijo de \SI{2}{\metre\per\second\squared}.
+\end{itemize}
+
+\subsection{Energía objetivo adaptativa}
+
+Lo natural sería pedir $E_{ref}=0$, la energía exacta de la vertical. En la simulación con parámetros perturbados aparecieron dos problemas:
+\begin{itemize}
+  \item Si el $\omega_0$ real es algo distinto del del modelo, la energía ``0'' calculada no es la de la vertical real. El péndulo puede llegar con exceso de energía, demasiado rápido para capturarlo, o no llegar a la ventana de captura.
+  \item El rozamiento seco hace perder energía justo cerca de arriba, donde $\omega$ es pequeña y el control casi no actúa.
+\end{itemize}
+
+La solución es que $E_{ref}$ \textbf{se ajuste sola}. Si el péndulo invierte su sentido de giro en la mitad superior ($|\theta|<\ang{90}$) sin haber sido capturado, le faltaba energía. Entonces se sube la energía objetivo $\Delta E_{ref} = 0,01 \cdot 2\omega_0^2$, hasta un máximo de $0,1\cdot 2\omega_0^2$. Si se pierde el equilibrio, el objetivo vuelve al valor inicial.
+
+\subsection{Parámetros}
+
+\begin{table}[ht]
+  \centering\small
+  \begin{tabular}{llp{8.2cm}}
+    \toprule
+    \textbf{Parámetro} & \textbf{Valor} & \textbf{Justificación} \\
+    \midrule
+    $k_e$ & 0,03 & Rapidez del bombeo. La varilla sube en unas 3--4 oscilaciones: la máxima rapidez sin que el carro llegue a la zona blanda. \\
+    $a_{sw}$ & \SI{4}{\metre\per\second\squared} & Límite de la aceleración en swing-up. Más aceleración sube antes la varilla, pero mueve más el carro. \\
+    $k_{px}$, $k_{dx}$ & \num{15}, \num{6} & PD de centrado, con polos en $s\approx-3$ y $-5$ \si{\radian\per\second}: más lento que la oscilación del péndulo (\SI{10,7}{\radian\per\second}), para no frenar el bombeo. \\
+    $x_{soft}$ & \SI{0,13}{\metre} & Deja \SI{6}{\centi\metre} hasta el corte para frenar. \\
+    Empujón & \SI{2}{\metre\per\second\squared}, \SI{120}{\milli\second} & Lo justo para iniciar una oscilación medible. \\
+    $E_{ref}$ inicial, paso, máx. & 0; 0,01; 0,1 ($\times 2\omega_0^2$) & Ajuste adaptativo. \\
+    \bottomrule
+  \end{tabular}
+  \caption{Parámetros del swing-up. Se eligieron en simulación, buscando el compromiso entre la rapidez de subida y la excursión máxima del carro en el Monte Carlo.}
+  \label{tab:swing}
+\end{table}
+
+\section{Validación paso a paso en la maqueta}
+\label{sec:swing-pruebas}
+
+\begin{decision}[probar el swing-up antes que la captura]
+Gracias a los parámetros ajustables en caliente (\cref{cap:firmware}), el swing-up se probó \emph{sin} captura, con energías objetivo menores que la de la vertical: primero la de una oscilación de \ang{90} y después la de una de \ang{150}. Así se comprueba, sin riesgo, que el lazo de aceleración, el modelo del péndulo y la secuencia de arranque funcionan. Si el lazo no hiciera lo esperado o $b$ estuviera mal, la energía no convergería al valor pedido.
+\end{decision}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/swing.pdf}
+  \caption{Swing-up en la maqueta con energía objetivo reducida: ángulo desde abajo (arriba) y posición del carro (abajo). Las líneas discontinuas marcan la amplitud pedida.}
+  \label{fig:swing}
+\end{figure}
+
+\begin{table}[ht]
+  \centering\small
+  \begin{tabular}{lcc}
+    \toprule
+     & \textbf{Objetivo \ang{90}} & \textbf{Objetivo \ang{150}} \\
+    \midrule
+    Subida & \ang{19}$\to$\ang{56}$\to$\ang{87}$\to$\ang{90} en $\sim$\SI{1}{\second} & \ang{18}$\to$\ang{56}$\to$\ang{87}$\to$\ang{120}$\to$\ang{151} en $\sim$\SI{1,5}{\second} \\
+    Amplitud media (últimos \SI{5}{\second}) & \ang{89,3} & \ang{149,3} \\
+    Energía media / objetivo & $-0,504$ / $-0,500$ & $-0,070$ / $-0,067$ \\
+    Excursión del carro & $-3,5$ a $+8,5$ cm & $-4,6$ a $+8,4$ cm \\
+    \bottomrule
+  \end{tabular}
+  \caption{Resultados del swing-up en la maqueta.}
+  \label{tab:swingres}
+\end{table}
+
+La energía converge al valor pedido con un error inferior al \SI{1}{\percent}, lo que confirma el modelo del péndulo y el lazo de aceleración. El carro se mueve menos de \SI{9}{\centi\metre}, y el pico corresponde al empujón inicial, no a las oscilaciones grandes. Hay mucho margen hasta el corte de \SI{19}{\centi\metre}.

@@ -1,0 +1,515 @@
+#!/usr/bin/env python3
+"""Genera todas las figuras del documento a partir de los registros de la maqueta (logs/) y de la
+simulación (tools/sim/). Ejecutar desde la raíz del proyecto:
+
+    python3 doc/figs/make_figs.py
+
+Las figuras se guardan en doc/figs/*.pdf.
+"""
+import csv
+import glob
+import math
+import os
+import sys
+
+import numpy as np
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from scipy import signal
+from scipy.signal import savgol_filter
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+OUT = os.path.join(ROOT, "doc", "figs")
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+sys.path.insert(0, os.path.join(ROOT, "tools", "sim"))
+os.chdir(ROOT)
+
+from plot_run import load as load_run  # noqa: E402
+
+CNT_PER_M = 4160 / 0.435
+RAD_PER_CNT = 2 * math.pi / 2400
+
+# Paleta sobria y coherente en todo el documento
+C1, C2, C3, C4, CG = "#1f5aa6", "#d0612a", "#2f8f5b", "#8a4fa3", "#777777"
+plt.rcParams.update({
+    "font.family": "serif", "font.size": 9, "axes.titlesize": 9, "axes.labelsize": 9,
+    "legend.fontsize": 8, "xtick.labelsize": 8, "ytick.labelsize": 8,
+    "axes.grid": True, "grid.alpha": 0.3, "axes.spines.top": False, "axes.spines.right": False,
+    "lines.linewidth": 1.1, "savefig.bbox": "tight", "figure.dpi": 150,
+})
+W1, W2 = 6.3, 3.1   # ancho de página y media página (pulgadas)
+
+
+def save(fig, name):
+    fig.savefig(os.path.join(OUT, name))
+    plt.close(fig)
+    print("  ", name)
+
+
+def load_raw(fn):
+    r = list(csv.DictReader(open(fn)))
+    a = np.array([[int(x[k]) for k in ("t_ms", "pos", "pend", "vref", "vel", "u_x1000", "flags")] for x in r], float)
+    return a
+
+
+# ---------------------------------------------------------------- 1. homing
+def fig_homing():
+    fig, ax = plt.subplots(2, 1, figsize=(W1, 3.6), sharex=False)
+    a = load_raw("logs/ohome_2.csv")
+    t = a[:, 0] / 1000
+    ax[0].plot(t, a[:, 5] / 1000, color=C1)
+    ax[0].set_ylabel("duty")
+    ax[0].set_title("(a) Homing en lazo abierto, sin encoder: secuencia por tiempos")
+    for x0, lab in [(0.1, "busca A"), (2.4, "A$\\to$B"), (4.9, "B$\\to$A"), (7.2, "centra")]:
+        ax[0].text(x0, 0.36, lab, fontsize=7.5, color=CG)
+    ax[0].set_ylim(-0.45, 0.45)
+    a = load_raw("logs/home_2.csv")
+    t = a[:, 0] / 1000
+    ax[1].plot(t, a[:, 1] / CNT_PER_M * 100, color=C1, label="posición $x$")
+    ax[1].axhline(0, color=CG, lw=0.6)
+    ax[1].set_ylabel("$x$ [cm]")
+    ax[1].set_xlabel("t [s]")
+    ax2 = ax[1].twinx()
+    ax2.plot(t, a[:, 3], color=C2, lw=0.8, ls="--", label="consigna de velocidad")
+    ax2.set_ylabel("$v_{ref}$ [cuentas/s]", color=C2)
+    ax2.grid(False)
+    ax[1].set_title("(b) Homing con encoder: tope 1, separación, tope 2, separación y centrado")
+    h1, l1 = ax[1].get_legend_handles_labels()
+    h2, l2 = ax2.get_legend_handles_labels()
+    ax[1].legend(h1 + h2, l1 + l2, loc="lower right")
+    fig.tight_layout()
+    save(fig, "homing.pdf")
+
+
+# ---------------------------------------------------------------- 2. recorrido
+def fig_travel():
+    r = list(csv.DictReader(open("logs/travel_10.csv")))
+    c = np.array([int(x["ciclo"]) for x in r])
+    l1 = np.array([int(x["lim1_disparo"]) for x in r])
+    l2 = np.array([int(x["lim2_disparo"]) for x in r])
+    rec = np.array([int(x["recorrido"]) for x in r])
+    fig, ax = plt.subplots(1, 2, figsize=(W1, 2.3))
+    ax[0].plot(c, l1 + 2080, "o-", color=C1, ms=3, label="LIM1 (+2080)")
+    ax[0].plot(c, l2 - 2080, "s-", color=C2, ms=3, label="LIM2 ($-$2080)")
+    ax[0].set_xlabel("ciclo")
+    ax[0].set_ylabel("posición de disparo [cuentas]")
+    ax[0].legend()
+    ax[0].set_title("Repetibilidad de cada final")
+    ax[1].bar(c, rec - 4160, color=C3)
+    ax[1].set_xlabel("ciclo")
+    ax[1].set_ylabel("recorrido $-$ 4160 [cuentas]")
+    ax[1].set_title(f"Recorrido: media {rec.mean():.1f}, desv. {rec.std(ddof=1):.1f} cuentas")
+    fig.tight_layout()
+    save(fig, "travel.pdf")
+
+
+# ---------------------------------------------------------------- 3. identificación del carro
+def cart_sim(params, t, p, u):
+    K, tau, u0 = params
+    x, v = p[0], 0.0
+    out = np.empty_like(p)
+    dt, j, tt = 0.0005, 0, t[0]
+    for i in range(len(t)):
+        while tt < t[i]:
+            ui = u[max(j, 0)]
+            ue = ui - u0 * np.sign(v) if abs(v) > 1 else (np.sign(ui) * max(abs(ui) - u0, 0))
+            v += dt * (K * ue - v) / tau
+            if abs(v) < 1 and abs(ui) <= u0:
+                v = 0.0
+            x += dt * v
+            tt += dt
+        j = i
+        out[i] = x
+    return out
+
+
+def fig_id_cart():
+    from params import K_CART, TAU_CART, U0_CART
+    fig, ax = plt.subplots(1, 2, figsize=(W1, 2.6))
+    cols = plt.cm.viridis(np.linspace(0.05, 0.85, 5))
+    for k, d in enumerate([0.15, 0.2, 0.3, 0.4, 0.5]):
+        a = load_raw(f"logs/id_cart_{d}.csv")
+        t, p, u = a[:, 0] / 1000, a[:, 1], a[:, 5] / 1000
+        m = t < 0.9
+        t, p, u = t[m], p[m], u[m]
+        s = cart_sim((K_CART, TAU_CART, U0_CART), t, p, u)
+        ax[0].plot(t, (p - p[0]) / CNT_PER_M * 100, color=cols[k], label=f"u = {d}")
+        ax[0].plot(t, (s - p[0]) / CNT_PER_M * 100, color=cols[k], ls="--", lw=0.8)
+        v = savgol_filter(p, 9, 2, deriv=1, delta=np.median(np.diff(t)))
+        ax[1].plot(t, v, color=cols[k])
+        ax[1].plot(t, np.gradient(s, t), color=cols[k], ls="--", lw=0.8)
+    ax[0].set_xlabel("t [s]")
+    ax[0].set_ylabel("desplazamiento [cm]")
+    ax[0].legend(ncol=1, loc="upper left")
+    ax[0].set_title("Posición: medida (—) y modelo (- -)")
+    ax[1].set_xlabel("t [s]")
+    ax[1].set_ylabel("velocidad [cuentas/s]")
+    ax[1].set_title("Velocidad: medida (—) y modelo (- -)")
+    fig.tight_layout()
+    save(fig, "id_cart.pdf")
+
+    # velocidad de régimen frente a duty (relación lineal con zona muerta)
+    fig, ax = plt.subplots(figsize=(W2, 2.4))
+    us, vs = [], []
+    for f in sorted(glob.glob("logs/id_cart_*.csv")):
+        a = load_raw(f)
+        t, p, u = a[:, 0] / 1000, a[:, 1], a[:, 5] / 1000
+        m = (t > 0.22) & (t < 0.38) & (u != 0)
+        if m.sum() < 5:
+            continue
+        vv = np.polyfit(t[m], p[m], 1)[0]
+        us.append(np.median(u[m]))
+        vs.append(vv)
+    us, vs = np.array(us), np.array(vs)
+    uu = np.linspace(-0.55, 0.55, 200)
+    ax.plot(uu, K_CART * np.sign(uu) * np.maximum(np.abs(uu) - U0_CART, 0), color=C2, label="modelo $K(u-u_0\\,\\mathrm{sgn}\\,v)$")
+    ax.plot(us, vs, "o", color=C1, ms=4, label="medida")
+    ax.set_xlabel("duty $u$")
+    ax.set_ylabel("$v$ de régimen [cuentas/s]")
+    ax.legend(loc="upper left")
+    save(fig, "cart_static.pdf")
+
+
+# ---------------------------------------------------------------- 4. identificación del péndulo
+def fig_id_pend():
+    from params import W0, C_VISC, FC, B
+    a = load_raw("logs/pend_free_1.csv")
+    t = a[:, 0] / 1000
+    phi = a[:, 2] * RAD_PER_CNT
+    x = a[:, 1] / CNT_PER_M
+    dt = np.median(np.diff(t))
+    acc = savgol_filter(x, 31, 3, deriv=2, delta=dt)
+    ph_, dph = phi[0], 0.0
+    sim = np.empty_like(phi)
+    for i in range(len(t)):
+        sim[i] = ph_
+        h = dt / 4
+        for _ in range(4):
+            dd = -W0**2 * np.sin(ph_) - C_VISC * dph - FC * np.tanh(dph / 0.05) - B * acc[i] * np.cos(ph_)
+            dph += h * dd
+            ph_ += h * dph
+    fig, ax = plt.subplots(2, 1, figsize=(W1, 3.4), sharex=True, gridspec_kw=dict(height_ratios=[1, 2.2]))
+    ax[0].plot(t, acc, color=C2)
+    ax[0].set_ylabel("$a$ carro [m/s²]")
+    ax[0].set_title("Golpe de carro (duty 0,5 durante 120 ms) y oscilación libre del péndulo colgando")
+    ax[1].plot(t, np.degrees(phi), color=C1, label="medida (encoder)")
+    ax[1].plot(t, np.degrees(sim), color=C2, ls="--", lw=0.9, label="modelo identificado")
+    ax[1].set_ylabel("$\\varphi$ [°]")
+    ax[1].set_xlabel("t [s]")
+    ax[1].legend()
+    ax[1].set_xlim(0, 8)
+    fig.tight_layout()
+    save(fig, "id_pend.pdf")
+
+
+# ---------------------------------------------------------------- 5. swing-up
+def fig_swing():
+    fig, ax = plt.subplots(2, 2, figsize=(W1, 3.6), sharex=True)
+    for j, (fn, tit, ref) in enumerate([("logs/swing_1.csv", "Objetivo 90°", 90), ("logs/swing_150.csv", "Objetivo 150°", 150)]):
+        t, x, phi, th, acc, u, st = load_run(fn)
+        m = t < 12
+        ax[0, j].plot(t[m], np.degrees(np.abs(np.abs(th[m]) - math.pi)) * np.sign(np.sin(phi[m])), color=C1, lw=0.8)
+        ax[0, j].axhline(ref, color=C2, ls="--", lw=0.8)
+        ax[0, j].axhline(-ref, color=C2, ls="--", lw=0.8)
+        ax[0, j].set_title(tit)
+        ax[1, j].plot(t[m], x[m] * 100, color=C3)
+        ax[1, j].set_xlabel("t [s]")
+    ax[0, 0].set_ylabel("ángulo desde abajo [°]")
+    ax[1, 0].set_ylabel("$x$ [cm]")
+    fig.tight_layout()
+    save(fig, "swing.pdf")
+
+
+# ---------------------------------------------------------------- 6. simulación nominal
+def fig_sim():
+    import sim
+    lg, _ = sim.run(8, delay_ticks=1, noise_cnt=1)
+    t = lg[:, 0]
+    fig, ax = plt.subplots(3, 1, figsize=(W1, 4.0), sharex=True)
+    ax[0].plot(t, np.degrees(lg[:, 3]), color=C1)
+    ax[0].set_ylabel("$\\theta$ [°]\n(0 = arriba)")
+    ax[0].axhspan(-20, 20, color=C3, alpha=0.12)
+    ax[1].plot(t, lg[:, 1] * 100, color=C3)
+    ax[1].axhline(19, color=C2, ls=":", lw=0.8)
+    ax[1].axhline(-19, color=C2, ls=":", lw=0.8)
+    ax[1].set_ylabel("$x$ [cm]")
+    ax[2].plot(t, lg[:, 6], color=C4)
+    ax[2].set_ylabel("duty")
+    ax[2].set_xlabel("t [s]")
+    st = lg[:, 7]
+    tc = t[np.argmax(st == 2)]
+    for a_ in ax:
+        a_.axvline(tc, color=CG, ls="--", lw=0.8)
+    ax[0].text(tc + 0.1, 120, "captura → LQR", fontsize=7.5, color=CG)
+    ax[0].set_title("Simulación nominal (con resonancia, rozamiento estático, ruido de 1 cuenta y 1 ms de retardo)")
+    fig.tight_layout()
+    save(fig, "sim_nominal.pdf")
+
+
+# ---------------------------------------------------------------- 7. primeras pruebas completas
+def spectrum(acc, fs=500):
+    f = np.fft.rfftfreq(len(acc), 1 / fs)
+    A = np.abs(np.fft.rfft((acc - acc.mean()) * np.hanning(len(acc)))) * 2 / len(acc) * 2
+    return f, A
+
+
+def balance_seg(fn, skip=5, dur=None):
+    t, x, phi, th, acc, u, st = load_run(fn)
+    t0 = t[st == 10][0]
+    m = (st == 10) & (t > t0 + skip)
+    if dur:
+        m &= t < t0 + skip + dur
+    return t[m] - t[m][0], x[m], th[m], acc[m], u[m]
+
+
+def fig_full12():
+    fig, ax = plt.subplots(2, 2, figsize=(W1, 3.8))
+    for j, (fn, lab, c) in enumerate([("logs/full_1.csv", "full_1: R = 0,05, $k_v$ = 10/K, sin integral", C2),
+                                      ("logs/full_2.csv", "full_2: R = 0,2, $k_v$ = 3/K, con integral", C1)]):
+        t, x, th, acc, u = balance_seg(fn, 8, 15)
+        m = t < 1
+        ax[0, j].plot(t[m], acc[m], color=c)
+        ax[0, j].set_title(lab, fontsize=8)
+        ax[0, j].set_xlabel("t [s]")
+        ax[0, j].set_ylim(-12, 12)
+        f, A = spectrum(acc)
+        ax[1, 0].plot(f, A, color=c, label=fn.split("/")[1][:-4])
+        ax[1, 1].plot(t, x * 1000, color=c, label=fn.split("/")[1][:-4])
+    ax[0, 0].set_ylabel("$a$ pedida [m/s²]")
+    ax[1, 0].set_xlim(0, 30)
+    ax[1, 0].set_xlabel("f [Hz]")
+    ax[1, 0].set_ylabel("amplitud [m/s²]")
+    ax[1, 0].legend()
+    ax[1, 0].set_title("Espectro de la aceleración pedida")
+    ax[1, 1].set_xlabel("t [s]")
+    ax[1, 1].set_ylabel("$x$ [mm]")
+    ax[1, 1].legend()
+    ax[1, 1].set_title("Posición del carro en equilibrio")
+    fig.tight_layout()
+    save(fig, "full12.pdf")
+
+
+# ---------------------------------------------------------------- 8. barrido de frecuencia
+def fig_sweep():
+    from params import W0, C_VISC, B, FR_RES, ZR_RES
+    d = list(csv.DictReader(open("logs/sweep_1.csv")))
+    f = np.array([float(x["f"]) for x in d])
+    G = np.array([float(x["G_re"]) + 1j * float(x["G_im"]) for x in d])
+    H = np.array([float(x["H_re"]) + 1j * float(x["H_im"]) for x in d])
+    ok = np.abs(G) > 1e-5
+    ff = np.logspace(np.log10(1.8), np.log10(32), 400)
+    s = 2j * np.pi * ff
+    rig = -B / (s * s + C_VISC * s + W0 ** 2)
+    wr = 2 * np.pi * FR_RES
+    R = wr ** 2 / (s * s + 2 * ZR_RES * wr * s + wr ** 2)
+    fig, ax = plt.subplots(2, 2, figsize=(W1, 4.0), sharex="col")
+    ax[0, 0].loglog(f[ok], np.abs(G[ok]), "o", color=C1, ms=3.5, label="medida")
+    ax[0, 0].loglog(ff, np.abs(rig), color=CG, ls="--", label="péndulo rígido")
+    ax[0, 0].loglog(ff, np.abs(rig * R), color=C2, label="rígido × resonancia")
+    ax[0, 0].set_ylabel("$|\\varphi/a|$ [rad/(m/s²)]")
+    ax[0, 0].legend()
+    ax[0, 0].set_title("Respuesta $\\varphi/a$ (varilla colgando)")
+    ph = lambda z: np.degrees(np.unwrap(np.angle(z)))
+    ax[1, 0].semilogx(f[ok], np.degrees(np.angle(G[ok] / -1)) , "o", color=C1, ms=3.5)
+    ax[1, 0].semilogx(ff, np.degrees(np.angle(rig / -1)), color=CG, ls="--")
+    ax[1, 0].semilogx(ff, np.degrees(np.unwrap(np.angle(rig * R / -1))), color=C2)
+    ax[1, 0].set_ylabel("fase [°] (signo de $b$ quitado)")
+    ax[1, 0].set_xlabel("f [Hz]")
+    Rm = G[ok] / (-B / ((2j * np.pi * f[ok]) ** 2 + C_VISC * 2j * np.pi * f[ok] + W0 ** 2))
+    m = f[ok] <= 16
+    ax[0, 1].semilogx(f[ok][m], np.abs(Rm[m]), "o", color=C1, ms=3.5, label="medida / rígido")
+    ax[0, 1].semilogx(ff, np.abs(R), color=C2, label=f"$R(s)$: {FR_RES:.1f} Hz, $\\zeta$ = {ZR_RES:.2f}")
+    ax[0, 1].semilogx(f, np.abs(H), "^", color=C3, ms=3, label="$a_{real}/a_{pedida}$")
+    ax[0, 1].set_ylabel("ganancia")
+    ax[0, 1].legend(fontsize=7)
+    ax[0, 1].set_title("Cociente medida/modelo: resonancia")
+    ax[1, 1].semilogx(f[ok][m], np.degrees(np.angle(Rm[m])), "o", color=C1, ms=3.5)
+    ax[1, 1].semilogx(ff, np.degrees(np.angle(R)), color=C2)
+    ax[1, 1].semilogx(f, np.degrees(np.angle(H)), "^", color=C3, ms=3)
+    ax[1, 1].set_ylabel("fase [°]")
+    ax[1, 1].set_xlabel("f [Hz]")
+    for a_ in ax[:, 1]:
+        a_.axvspan(10, 12.5, color=C2, alpha=0.1)
+    fig.tight_layout()
+    save(fig, "sweep.pdf")
+
+
+# ---------------------------------------------------------------- 9. comparación de compensadores (resultados de robust.py / mc_res.py)
+def fig_robust():
+    rows = [("actual (R=0,2)", 21, 8.09, 7.05), ("R = 0,5", 21, 7.57, 0.26), ("R = 1", 22, 7.37, 0.23),
+            ("R = 2", 22, 7.05, 0.19), ("paso bajo 8 Hz", 21, 7.26, 6.91), ("paso bajo 6 Hz", 12, 6.97, 6.86),
+            ("paso bajo 4 Hz", 0, np.nan, np.nan), ("notch 14,5 Hz Q2", 24, 7.09, 0.26), ("notch 13 Hz Q1", 24, 6.14, 0.25),
+            ("R=1 + paso bajo 6", 15, 6.76, 0.20), ("R=1 + notch 13 Q1", 24, 0.31, 0.18), ("R=1 + obs. 10 Hz", 24, 0.29, 0.15),
+            ("R=1 + notch 12 Q0,7", 24, 0.25, 0.13)]
+    lab = [r[0] for r in rows]
+    y = np.arange(len(rows))[::-1]
+    fig, ax = plt.subplots(1, 2, figsize=(W1, 3.3), sharey=True)
+    ax[0].barh(y, [r[1] for r in rows], color=[C3 if r[1] >= 24 else C2 for r in rows])
+    ax[0].axvline(27, color=CG, ls="--", lw=0.8)
+    ax[0].set_yticks(y)
+    ax[0].set_yticklabels(lab)
+    ax[0].set_xlabel("plantas que equilibran (de 27)")
+    ax[1].barh(y, [r[2] for r in rows], color=[C3 if r[2] < 1 else C2 for r in rows])
+    ax[1].set_xlabel("peor desv. de $a$ en equilibrio [m/s²]")
+    ax[1].axvline(1, color=CG, ls=":", lw=0.8)
+    fig.suptitle("Robustez frente a la resonancia (malla de 27 plantas: $b$, $\\zeta_r$, $f_r$ variados)", fontsize=9)
+    fig.tight_layout()
+    save(fig, "robust.pdf")
+
+
+# ---------------------------------------------------------------- 10. notch: respuesta y efecto en la maqueta
+def fig_notch():
+    import design
+    b, a = signal.iirnotch(design.NOTCH_F, design.NOTCH_Q, fs=1000)
+    w, h = signal.freqz(b, a, worN=4096, fs=1000)
+    fig, ax = plt.subplots(1, 3, figsize=(W1, 2.4))
+    m = (w > 0.5) & (w < 60)
+    ax[0].semilogx(w[m], 20 * np.log10(np.abs(h[m])), color=C1)
+    ax[0].set_ylabel("ganancia [dB]")
+    ax[0].set_xlabel("f [Hz]")
+    ax[0].set_title("Notch 12 Hz, Q = 0,7")
+    ax[1].semilogx(w[m], np.degrees(np.angle(h[m])), color=C1)
+    ax[1].set_ylabel("fase [°]")
+    ax[1].set_xlabel("f [Hz]")
+    ax[1].set_title("Fase del notch")
+    for fn, c, lab in [("logs/full_2.csv", C2, "full_2"), ("logs/full_3.csv", C1, "full_3 (notch)")]:
+        t, x, th, acc, u = balance_seg(fn, 5, 20)
+        f, A = spectrum(acc)
+        ax[2].plot(f, A, color=c, label=lab)
+    ax[2].set_xlim(0, 30)
+    ax[2].set_xlabel("f [Hz]")
+    ax[2].set_ylabel("amplitud de $a$ [m/s²]")
+    ax[2].legend()
+    ax[2].set_title("Maqueta: espectro de $a$")
+    fig.tight_layout()
+    save(fig, "notch.pdf")
+
+
+def fig_full23_time():
+    fig, ax = plt.subplots(2, 1, figsize=(W1, 3.0), sharex=True)
+    for fn, c, lab in [("logs/full_2.csv", C2, "full_2 (sin notch)"), ("logs/full_3.csv", C1, "full_3 (R = 1 + notch)")]:
+        t, x, th, acc, u = balance_seg(fn, 5, 3)
+        ax[0].plot(t, acc, color=c, label=lab)
+        ax[1].plot(t, u, color=c)
+    ax[0].set_ylabel("$a$ pedida [m/s²]")
+    ax[1].set_ylabel("duty")
+    ax[1].set_xlabel("t [s]")
+    ax[0].legend(loc="upper right")
+    fig.tight_layout()
+    save(fig, "full23_time.pdf")
+
+
+# ---------------------------------------------------------------- 11. tras la captura
+def fig_catch():
+    fig, ax = plt.subplots(1, 2, figsize=(W1, 2.5))
+    for fn, c, lab in [("logs/full_3.csv", C2, "full_3: LQR suave"), ("logs/full_5.csv", C1, "full_5: rígido → suave en 1 s"),
+                       ("logs/full_video_3.csv", C3, "full_video_3: ídem")]:
+        t, x, phi, th, acc, u, st = load_run(fn)
+        i0 = np.argmax(st == 10)
+        m = (t >= t[i0] - 0.3) & (t < t[i0] + 4)
+        ax[0].plot(t[m] - t[i0], x[m] * 100, color=c, label=lab)
+        ax[1].plot(t[m] - t[i0], np.degrees(th[m]), color=c)
+    ax[0].axvline(0, color=CG, ls="--", lw=0.8)
+    ax[1].axvline(0, color=CG, ls="--", lw=0.8)
+    ax[0].set_xlabel("t desde la captura [s]")
+    ax[0].set_ylabel("$x$ [cm]")
+    ax[0].legend(fontsize=7)
+    ax[1].set_xlabel("t desde la captura [s]")
+    ax[1].set_ylabel("$\\theta$ [°]")
+    ax[1].set_ylim(-20, 20)
+    fig.tight_layout()
+    save(fig, "catch.pdf")
+
+
+# ---------------------------------------------------------------- 12. rozamiento estático
+def fig_stiction():
+    d = np.array([0.04, 0.05, 0.06, 0.07, 0.08, 0.09, 0.10, 0.12])
+    pos = np.array([1, 3, 4, 55, 85, 117, 141, 206])
+    neg = np.array([2, 4, 4, 54, 89, 122, 155, 217])
+    fig, ax = plt.subplots(figsize=(W2, 2.3))
+    ax.plot(d, pos, "o-", color=C1, ms=3.5, label="duty > 0")
+    ax.plot(d, neg, "s--", color=C2, ms=3.5, label="duty < 0")
+    ax.axvspan(0.06, 0.07, color=C3, alpha=0.15)
+    ax.text(0.0605, 170, "arranque", fontsize=7.5, color=C3)
+    ax.set_xlabel("duty constante durante 0,4 s")
+    ax.set_ylabel("desplazamiento [cuentas]")
+    ax.legend()
+    save(fig, "stiction.pdf")
+
+
+# ---------------------------------------------------------------- 13. resultado final
+def fig_final():
+    t, x, phi, th, acc, u, st = load_run("logs/full_video_3.csv")
+    fig, ax = plt.subplots(4, 1, figsize=(W1, 5.4), sharex=True)
+    ax[0].plot(t, np.degrees(th), color=C1)
+    ax[0].set_ylabel("$\\theta$ [°]")
+    ins = ax[0].inset_axes([0.45, 0.25, 0.5, 0.6])
+    m = st == 10
+    ins.plot(t[m], np.degrees(th[m]), color=C1, lw=0.6)
+    ins.set_ylim(-3, 3)
+    ins.set_title("detalle en equilibrio", fontsize=7)
+    ins.tick_params(labelsize=6)
+    ax[1].plot(t, x * 100, color=C3)
+    ax[1].axhline(19, color=C2, ls=":", lw=0.8)
+    ax[1].axhline(-19, color=C2, ls=":", lw=0.8)
+    ax[1].set_ylabel("$x$ [cm]")
+    ax[2].plot(t, acc, color=C4, lw=0.7)
+    ax[2].set_ylabel("$a$ pedida [m/s²]")
+    ax[3].plot(t, u, color=C2, lw=0.7)
+    ax[3].set_ylabel("duty")
+    ax[3].set_xlabel("t [s]")
+    fig.tight_layout()
+    save(fig, "final.pdf")
+
+
+# ---------------------------------------------------------------- 14. evolución
+def fig_evolution():
+    names = ["full_1", "full_2", "full_3", "full_video_3"]
+    lab = ["1", "2", "3", "F"]
+    a_std, th_std, xm, xmax = [], [], [], []
+    for n in names:
+        t, x, phi, th, acc, u, st = load_run(f"logs/{n}.csv")
+        i0 = np.argmax(st == 10)
+        s = (st == 10) & (t > t[i0] + 5)
+        a_std.append(acc[s].std())
+        th_std.append(np.degrees(th[s]).std())
+        xm.append(abs(x[s].mean()) * 1000)
+        xmax.append(np.abs(x[i0:i0 + 1500]).max() * 100)
+    fig, ax = plt.subplots(1, 4, figsize=(W1, 2.2))
+    for a_, v, tit, c in zip(ax, [a_std, th_std, xm, xmax],
+                             ["desv. de $a$ [m/s²]", "desv. de $\\theta$ [°]", "|media de $x$| [mm]", "$x$ máx. tras captura [cm]"],
+                             [C4, C1, C3, C2]):
+        a_.bar(range(4), v, color=c)
+        a_.set_xticks(range(4))
+        a_.set_xticklabels(lab)
+        a_.set_title(tit, fontsize=7.5)
+    fig.text(0.5, -0.03, "1 = full_1 (inicial)   2 = full_2 (integral, $k_v$ = 3/K, R = 0,2)   3 = full_3 (R = 1 + notch)   F = final (+ ganancias rígidas tras la captura)",
+             ha="center", fontsize=7)
+    fig.tight_layout()
+    save(fig, "evolution.pdf")
+
+
+# ---------------------------------------------------------------- 15. ganancias tras la captura (simulación)
+def fig_sched():
+    rows = [("sin cambio", 8.3, 13.4, 19.0), ("$q_x$=600, $q_v$=20\n1 s", 7.0, 11.3, 16.2), ("$q_x$=600, $q_v$=20\n0,5 s", 7.4, 11.9, 16.4),
+            ("$q_x$=2000, $q_v$=50\n1 s", 6.5, 10.4, 15.6), ("$q_x$=2000, $q_v$=50\nR=0,3, 1 s", 6.1, 10.1, 15.1)]
+    x = np.arange(len(rows))
+    fig, ax = plt.subplots(figsize=(W1, 2.3))
+    for k, (lab, c) in enumerate([("mediana", C3), ("percentil 90", C1), ("peor caso", C2)]):
+        ax.bar(x + (k - 1) * 0.26, [r[k + 1] for r in rows], 0.26, color=c, label=lab)
+    ax.axhline(19, color=CG, ls=":", lw=0.8)
+    ax.text(3.6, 19.3, "corte 19 cm", fontsize=7, color=CG)
+    ax.set_xticks(x)
+    ax.set_xticklabels([r[0] for r in rows], fontsize=7)
+    ax.set_ylabel("$x$ máx. tras captura [cm]")
+    ax.legend(ncol=3, loc="upper right", fontsize=7)
+    ax.set_ylim(0, 22)
+    save(fig, "sched.pdf")
+
+
+if __name__ == "__main__":
+    print("figuras en", OUT)
+    for fn in [fig_homing, fig_travel, fig_id_cart, fig_id_pend, fig_swing, fig_sim, fig_full12, fig_sweep, fig_robust,
+               fig_notch, fig_full23_time, fig_catch, fig_stiction, fig_final, fig_evolution, fig_sched]:
+        fn()

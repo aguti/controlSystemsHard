@@ -1,0 +1,180 @@
+\chapter{Hardware y elección de pines}
+\label{cap:hardware}
+
+Antes de escribir una sola línea de código hay que decidir \textbf{a qué pin va cada señal}. Es una decisión que parece menor, pero condiciona todo lo demás. Un encoder conectado a un pin sin timer obliga a contar pulsos por interrupción y se pierden pulsos a alta velocidad. Un final de carrera mal cableado puede dejar el motor empujando contra el tope. Y dos señales en la misma línea de interrupción complican el firmware. Este capítulo explica cada elección.
+
+\section{Pines que ya están ocupados}
+
+La placa IHM04A1 se monta sobre los conectores Arduino de la Nucleo y ocupa varios pines. Según la librería oficial de ST, el driver se instancia como \texttt{L6206(2, A4, 5, 4, A0, A1)}, es decir:
+
+\begin{table}[ht]
+  \centering\small
+  \begin{tabular}{lllp{6.3cm}}
+    \toprule
+    \textbf{Señal IHM04A1} & \textbf{Arduino} & \textbf{STM32} & \textbf{Uso en este proyecto} \\
+    \midrule
+    EN/OCD A & D2 & PA10 & Habilitación del puente A. Salida \emph{push-pull} a 1 \\
+    IN1A & D5 & PB4 & PWM del motor (TIM3\_CH1) \\
+    IN2A & D4 & PB5 & PWM del motor (TIM3\_CH2) \\
+    EN/OCD B & A4 & PC1 & Puente B: \textbf{siempre deshabilitado} (salida a 0) \\
+    IN1B / IN2B & A0 / A1 & PA0 / PA1 & Libres si el puente B está deshabilitado: \textbf{encoder del carro} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Pines que usa la IHM04A1 y cómo se aprovechan.}
+  \label{tab:ihm04}
+\end{table}
+
+Además hay que evitar D13 (PA5), que es el LED de la placa, y D0/D1 (PA3/PA2), que forman la UART hacia el PC a través del ST-LINK.
+
+\begin{decision}[usar las entradas del puente B para el encoder]
+El puente B no se usa. Si se mantiene \textbf{EN/OCD B a 0 permanentemente}, el L6206 ignora IN1B e IN2B y esas dos líneas (PA0 y PA1) quedan libres. Además, PA0 y PA1 son los canales 1 y 2 de \textbf{TIM2}, el único timer de \textbf{32 bits} que se puede usar en modo encoder en esos pines. Por eso resultan ideales para el encoder del carro. Es la misma configuración que se usó en la práctica anterior (control de posición del motor), así que se reutiliza código ya probado.
+\end{decision}
+
+\section{Encoders: siempre a un timer en modo encoder}
+
+Un encoder incremental en cuadratura da dos señales, A y B, desfasadas \ang{90}. Contando los flancos de ambas (modo \textbf{x4}) se obtienen 4 cuentas por pulso, y el orden de los flancos indica el sentido de giro. El STM32 lo hace \textbf{por hardware}: un timer configurado en modo encoder (\texttt{TIM\_ENCODERMODE\_TI12}) incrementa o decrementa su contador sin intervención de la CPU. Esto tiene dos ventajas:
+
+\begin{itemize}
+  \item \textbf{No se pierde ningún pulso}, por rápido que gire el eje y por ocupada que esté la CPU.
+  \item Leer la posición se reduce a leer un registro: \texttt{\_\_HAL\_TIM\_GET\_COUNTER()}.
+\end{itemize}
+
+Por eso la condición para elegir los pines de un encoder es que \textbf{sean los canales 1 y 2 de un mismo timer con modo encoder}.
+
+\begin{table}[ht]
+  \centering\small
+  \begin{tabular}{llllll}
+    \toprule
+    \textbf{Encoder} & \textbf{Canal} & \textbf{Arduino} & \textbf{STM32} & \textbf{Morpho} & \textbf{Timer} \\
+    \midrule
+    \multirow{2}{*}{Motor (carro)} & A & A0 & PA0 & CN7-28 & \multirow{2}{*}{TIM2 (32 bits), AF1} \\
+                                   & B & A1 & PA1 & CN7-30 & \\
+    \multirow{2}{*}{Péndulo}       & A & D7 & PA8 & CN10-23 & \multirow{2}{*}{TIM1 (16 bits), AF1} \\
+                                   & B & D8 & PA9 & CN10-21 & \\
+    \bottomrule
+  \end{tabular}
+  \caption{Conexión de los encoders.}
+  \label{tab:encoders}
+\end{table}
+
+\begin{decision}[TIM1 en PA8/PA9 para el péndulo]
+Para el segundo encoder había dos candidatos: TIM4 en PB6/PB7 y TIM1 en PA8/PA9. Se eligió \textbf{TIM1}, porque D7 y D8 están en el conector Arduino, justo a ambos lados del hueco entre CN9 y CN5, y no los usa la IHM04A1. Son accesibles incluso con la placa de potencia montada.
+
+TIM1 es de 16 bits: su contador da la vuelta cada \num{65536} cuentas, es decir, cada 27 vueltas del péndulo. Durante el swing-up el péndulo puede dar varias vueltas seguidas, así que el contador se \textbf{extiende por software a 32 bits}. En cada tick de \SI{1}{\milli\second} se calcula la diferencia con la lectura anterior como entero de 16 bits con signo y se acumula:
+
+\begin{lstlisting}
+void enc_pend_update(void)            /* llamada cada 1 ms */
+{
+    uint16_t c = (uint16_t)__HAL_TIM_GET_COUNTER(&htim1);
+    pend_acc += (int16_t)(c - pend_last);   /* el desbordamiento se cancela */
+    pend_last = c;
+}
+\end{lstlisting}
+
+El truco funciona mientras entre dos lecturas el contador avance menos de \num{32768} cuentas, es decir, menos de 13 vueltas en \SI{1}{\milli\second}. El margen es enorme.
+\end{decision}
+
+\paragraph{Filtro digital y pull-ups.} En los dos timers se activa el filtro digital de entrada (\texttt{ICxFilter = 6}), que descarta glitches de pocos ciclos de reloj causados por el ruido del PWM del motor. El encoder del péndulo es de \textbf{colector abierto} (NPN): solo puede tirar de la línea a masa, y sin una resistencia de pull-up la línea queda flotando. Se activan los \textbf{pull-ups internos} del STM32 (unos \SI{40}{\kilo\ohm}). Son débiles, pero suficientes para las frecuencias de este sistema. Si hubiera problemas con flancos lentos, la solución sería añadir resistencias externas de \SI{4,7}{\kilo\ohm} a \SI{3,3}{\volt}.
+
+\paragraph{Resolución.} El encoder del péndulo da $600 \times 4 = \num{2400}$ cuentas por vuelta, es decir, \ang{0,15} por cuenta. En el carro, el ensayo del \cref{sec:recorrido} da \num{9563} cuentas por metro: \SI{0,105}{\milli\metre} por cuenta.
+
+\section{Finales de carrera: NC a masa y una línea EXTI para cada uno}
+
+\begin{table}[ht]
+  \centering\small
+  \begin{tabular}{lllll}
+    \toprule
+    \textbf{Final} & \textbf{Arduino} & \textbf{STM32} & \textbf{Morpho} & \textbf{Interrupción} \\
+    \midrule
+    LIM1 (lado $x<0$) & D12 & PA6 & CN10-13 & EXTI6 \\
+    LIM2 (lado $x>0$) & D11 & PA7 & CN10-15 & EXTI7 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Conexión de los finales de carrera. El otro terminal de cada contacto NC va a GND.}
+  \label{tab:finales}
+\end{table}
+
+\begin{decision}[contacto normalmente cerrado a masa con pull-up]
+Cada final se cablea con el contacto \textbf{NC} entre el pin y GND, y se activa el pull-up interno:
+
+\begin{itemize}
+  \item En reposo el contacto está cerrado y el pin lee \textbf{0}.
+  \item Si el carro pulsa el final, el contacto se abre y el pull-up lleva el pin a \textbf{1}.
+  \item Si \textbf{se suelta un cable}, el pin también lee \textbf{1}.
+\end{itemize}
+
+Esta última propiedad es la importante: el sistema es \textbf{seguro ante fallos} (\emph{fail-safe}). Un cable roto se interpreta como \guillemotleft tope pulsado\guillemotright{} y el motor se detiene. Con un contacto NA, un cable roto pasaría desapercibido y el carro chocaría contra el tope físico. Esta decisión se justificó en la práctica: durante el montaje, el cable de LIM2 se soltó al recolocar el cableado y el firmware lo detectó al instante (\cref{sec:incidencias}).
+\end{decision}
+
+\begin{decision}[líneas EXTI distintas]
+En el STM32, todos los pines con el mismo número (PA6, PB6, PC6\dots) comparten la línea de interrupción EXTI$n$. PA6 y PA7 usan líneas distintas (EXTI6 y EXTI7), así que cada final tiene su propia interrupción. La interrupción se configura en \textbf{flanco de subida} (paso a ``pulsado'') y con la \textbf{máxima prioridad}. Así el motor se frena en microsegundos, sin esperar al siguiente tick de control (\cref{sec:proteccion}).
+\end{decision}
+
+\section{Alimentación y masas}
+
+\begin{itemize}
+  \item Los encoders se alimentan a \textbf{\SI{5}{\volt}} desde la Nucleo, nunca desde los \SI{12}{\volt} del motor. El del motor toma \SI{5}{\volt} de CN6-5 y masa de CN6-7. El del péndulo toma \SI{5}{\volt} de CN7-18 y masa de CN7-20, que son contiguos en el morpho izquierdo.
+  \item PA0, PA1, PA8 y PA9 son \textbf{tolerantes a \SI{5}{\volt}} (FT), así que aceptan la salida de un encoder alimentado a \SI{5}{\volt}. Con un colector abierto y pull-up a \SI{3,3}{\volt} la cuestión ni siquiera se plantea.
+  \item \textbf{Todas las masas deben estar unidas}: la Nucleo, la fuente de \SI{12}{\volt} (a través de la IHM04A1) y los encoders. Todos los pines GND de la Nucleo son la misma masa, así que se puede usar cualquiera que quede libre.
+\end{itemize}
+
+\section{Resumen del pinout}
+
+\begin{figure}[ht]
+  \centering
+  \begin{tikzpicture}[>=Stealth,font=\small,
+    blk/.style={draw,thick,rounded corners=3pt,align=center,minimum height=1cm},
+    sig/.style={->,thick}]
+    \node[blk,fill=azul!10,minimum width=3.2cm,minimum height=5.6cm] (mcu) at (0,0) {};
+    \node[font=\bfseries] at (0,2.45) {NUCLEO-F446RE};
+    \node[anchor=west,font=\scriptsize] at (-1.5,1.8)  {PB4/PB5: TIM3 PWM};
+    \node[anchor=west,font=\scriptsize] at (-1.5,1.4)  {PA10: EN A \quad PC1: EN B};
+    \node[anchor=west,font=\scriptsize] at (-1.5,0.7)  {PA0/PA1: TIM2 enc.};
+    \node[anchor=west,font=\scriptsize] at (-1.5,0.0)  {PA8/PA9: TIM1 enc.};
+    \node[anchor=west,font=\scriptsize] at (-1.5,-0.7) {PA6: EXTI6};
+    \node[anchor=west,font=\scriptsize] at (-1.5,-1.1) {PA7: EXTI7};
+    \node[anchor=west,font=\scriptsize] at (-1.5,-1.9) {PA2/PA3: USART2};
+    \node[anchor=west,font=\scriptsize] at (-1.5,-2.3) {TIM6: tick \SI{1}{\kilo\hertz}};
+    \node[blk,fill=naranja!10,minimum width=2.6cm] (ihm) at (5,1.6) {IHM04A1\\(L6206, puente A)};
+    \node[blk,fill=gris!10] (mot) at (8.4,1.6) {Motor DC\\\SI{12}{\volt}};
+    \node[blk,fill=verde!10] (encm) at (5,0.7-0.3) {Encoder motor};
+    \node[blk,fill=verde!10] (encp) at (5,-0.9) {Encoder péndulo\\E6B2 (NPN, OC)};
+    \node[blk,fill=naranja!10] (lim) at (5,-2.3) {LIM1 / LIM2\\(NC a GND)};
+    \node[blk,fill=gris!10] (pc) at (-4.6,-2.1) {PC\\\texttt{lpctl.py}};
+    \node[blk,fill=gris!10] (fuente) at (8.4,3.2) {Fuente \SI{12}{\volt}};
+    \draw[sig] (1.6,1.6) -- (ihm.west);
+    \draw[sig] (ihm) -- (mot);
+    \draw[sig] (fuente) -| (ihm.north);
+    \draw[sig] (encm.west) -- (1.6,0.4);
+    \draw[sig] (encp.west) -- (1.6,-0.9+0.0);
+    \draw[sig] (lim.west) -- (1.6,-2.3+0.0);
+    \draw[<->,thick] (pc.east) -- node[above,font=\scriptsize]{UART 460800} (-1.6,-2.1);
+    \draw[dashed,gris] (mot.south) -- ++(0,-0.6) -| node[pos=0.25,above,font=\scriptsize]{mismo eje} (encm.east);
+  \end{tikzpicture}
+  \caption{Diagrama de conexiones del sistema.}
+  \label{fig:conexiones}
+\end{figure}
+
+\section{Incidencias del montaje y cómo se diagnosticaron}
+\label{sec:incidencias}
+
+En un montaje real los problemas de cableado son inevitables, y en este proyecto consumieron más tiempo que el diseño del control. Merece la pena documentarlos porque el \textbf{método de diagnóstico} es reutilizable.
+
+\begin{enumerate}
+  \item \textbf{El encoder del motor no daba señal.} Al principio no estaba conectado, y después estaba mal polarizado. Se resolvió revisando la alimentación con el polímetro.
+  \item \textbf{LIM2 aparecía como ``pulsado'' con el carro lejos del tope.} Un cable se había soltado al recolocar el cableado. Gracias al cableado NC el firmware lo detectó y se negó a mover el carro hacia ese lado.
+  \item \textbf{LIM2 se activaba demasiado tarde.} Saltaba prácticamente en el tope físico, y a baja velocidad el carro llegaba a quedarse empujando contra el tope sin llegar a pulsarlo. Lo detectó la protección contra atascos (\cref{sec:homing-encoder}). Se recolocó el final.
+  \item \textbf{El canal B del péndulo leía siempre 0 y el contador oscilaba entre 0 y $-1$.} Parecía un encoder averiado: un canal en corto a masa. En realidad \textbf{el cable del canal B y el de GND estaban intercambiados}, así que el pin estaba conectado a masa y el ``canal B'' iba al pin de masa del encoder. Corregido el cableado, el encoder funcionó perfectamente.
+\end{enumerate}
+
+\begin{leccion}[: un diagnóstico por pin]
+Para separar los problemas de cableado de los de software se añadió al firmware un \textbf{contador de conmutaciones por pin}. Cada milisegundo lee los niveles de PA0, PA1, PA8 y PA9 y cuenta los cambios. El comando \cmd{lpctl.py mon} los muestra mientras se mueve a mano el carro o el péndulo:
+
+\begin{itemize}
+  \item Los dos canales conmutan por igual, como debe ocurrir en cuadratura: el cableado está bien.
+  \item Un canal está fijo a 0 o a 1: problema de cableado o de alimentación en ese canal.
+  \item Un canal conmuta con todo parado: ruido o un pull-up que falta.
+\end{itemize}
+
+Con esta herramienta cada problema se localizó en minutos. Antes de sospechar del código o de un componente, \textbf{hay que medir lo que llega al pin}.
+\end{leccion}

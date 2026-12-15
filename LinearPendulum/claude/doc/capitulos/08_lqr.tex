@@ -1,0 +1,111 @@
+\chapter{Equilibrio: diseño LQR y simulación}
+\label{cap:lqr}
+
+\section{Modelo linealizado}
+
+Cerca de la vertical superior ($\theta\approx0$), $\sin\theta\approx\theta$ y $\cos\theta\approx1$. Gracias al lazo interno, la entrada es directamente la aceleración del carro. Con el estado $\bm s = (x,\ v,\ \theta,\ \omega)^T$ y la entrada $a$:
+\begin{equation}
+  \dot{\bm s} =
+  \underbrace{\begin{pmatrix} 0&1&0&0\\ 0&0&0&0\\ 0&0&0&1\\ 0&0&\omega_0^2&-c \end{pmatrix}}_{A}\bm s +
+  \underbrace{\begin{pmatrix} 0\\1\\0\\b \end{pmatrix}}_{B} a
+  \label{eq:lineal}
+\end{equation}
+El rozamiento seco $f_c$ no se puede linealizar, así que se ignora en el diseño. Los autovalores de $A$ son $0$, $0$ y $\approx\pm\omega_0$: el polo en $+\SI{10,7}{\radian\per\second}$ es la inestabilidad del péndulo invertido. Su constante de tiempo, \SI{93}{\milli\second}, da una idea de lo rápido que hay que reaccionar.
+
+\paragraph{Controlabilidad.} La matriz $[B\;AB\;A^2B\;A^3B]$ tiene rango 4 siempre que $b\neq0$. Con un solo actuador se pueden controlar a la vez la posición del carro y el ángulo.
+
+\section{Regulador lineal cuadrático}
+
+El LQR busca la realimentación $a=-K\bm s$ que minimiza
+\begin{equation}
+  J = \sum_{k=0}^{\infty}\Big(\bm s_k^T Q\,\bm s_k + R\,a_k^2\Big)
+\end{equation}
+Las matrices $Q$ y $R$ expresan \emph{qué importa más}: un error de ángulo, uno de posición o una aceleración grande. Se diseña \textbf{directamente en discreto}. El modelo \eqref{eq:lineal} se discretiza con retenedor de orden cero a $T_s=\SI{1}{\milli\second}$ (exponencial de matriz) y se resuelve la ecuación de Riccati discreta (\texttt{scipy.linalg.solve\_discrete\_are}), en \fich{tools/sim/design.py}.
+
+\subsection{Elección de los pesos}
+
+Una forma intuitiva de elegirlos es la \textbf{regla de Bryson}: cada peso es el inverso del cuadrado del valor máximo aceptable de esa variable, $Q_{ii}=1/s_{i,\max}^2$. Los pesos usados en este proyecto se interpretan así:
+
+\begin{table}[ht]
+  \centering\small
+  \begin{tabular}{lccl}
+    \toprule
+    \textbf{Variable} & \textbf{Peso} & \textbf{Valor ``aceptable'' equivalente} & \textbf{Comentario} \\
+    \midrule
+    $x$ & 60 & \SI{13}{\centi\metre} & Del orden del recorrido útil \\
+    $v$ & 4 & \SI{0,5}{\metre\per\second} & \\
+    $\theta$ & 30 & \SI{0,18}{\radian} $\approx\ang{10}$ & Ventana de captura de \ang{20} \\
+    $\omega$ & 0,5 & \SI{1,4}{\radian\per\second} & \\
+    $a$ & $R=0,05$ & \SI{4,5}{\metre\per\second\squared} & Primer diseño \\
+    $a$ & $R=1$ & \SI{1}{\metre\per\second\squared} & Diseño final (\cref{cap:resonancia}) \\
+    \bottomrule
+  \end{tabular}
+  \caption{Pesos del LQR e interpretación según la regla de Bryson.}
+  \label{tab:pesos}
+\end{table}
+
+\begin{practica}[: cómo afecta cada peso]
+Si se sube $R$, la aceleración ``sale más cara'': el control es más suave, con polos más lentos y menos ancho de banda. Si se sube $Q_x$, el carro se mantiene más centrado, a cambio de más actividad. Pruébese en \fich{design.py}: con \texttt{python3 tools/sim/design.py} se imprimen las ganancias y los polos en lazo cerrado. Las tres versiones usadas en este proyecto son:
+
+\begin{center}\footnotesize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lll@{}}
+  \toprule
+  \textbf{Diseño} & $K = (k_x, k_v, k_\theta, k_\omega, k_\xi)$ & \textbf{Polos en lazo cerrado} [rad/s] \\
+  \midrule
+  $R=0,05$, sin integral & $(-33,8,\ -20,8,\ -69,4,\ -6,79)$ & $-36,0;\ -7,75;\ -3,24\pm1,93j$ \\
+  $R=0,2$, $Q_\xi=20$ & $(-23,3,\ -13,0,\ -48,6,\ -4,63,\ -9,83)$ & $-21,0;\ -8,16;\ -2,81\pm1,89j;\ -0,58$ \\
+  $R=1$, $Q_\xi=20$ (final) & $(-11,0,\ -7,07,\ -35,8,\ -3,35,\ -4,41)$ & $-14,2;\ -8,98;\ -2,04\pm1,65j;\ -0,58$ \\
+  \bottomrule
+\end{tabular}
+\end{center}
+Al pasar de $R=0,05$ a $R=1$, el polo más rápido baja de 36 a \SI{14}{\radian\per\second}. Esto tendrá mucha importancia en el \cref{cap:resonancia}.
+\end{practica}
+
+\paragraph{Signo de las ganancias.} El signo de las ganancias tiene una lectura física. Para la componente angular, si la varilla se inclina ($\theta>0$), el término $b\,a$ de \eqref{eq:lineal} debe oponerse a la caída. Con $b<0$, eso exige $a>0$: el carro acelera \emph{hacia el lado al que cae la varilla} para ``ponerse debajo''. Como $a=-k_\theta\theta$, resulta $k_\theta<0$. La ganancia de posición tiene el mismo signo: con el carro en $x>0$, el control \emph{empieza} acelerando hacia fuera ($a=-k_x x>0$). Así la varilla se inclina hacia el centro, y después el carro la sigue de vuelta. Es el comportamiento de \textbf{fase no mínima} típico del péndulo invertido: para ir hacia un lado, primero hay que moverse hacia el otro.
+
+\section{Simulador}
+\label{sec:simulador}
+
+El simulador (\fich{tools/sim/sim.py}) integra la planta no lineal con paso de \SI{0,25}{\milli\second} y ejecuta el controlador cada \SI{1}{\milli\second}, exactamente como en la placa. Incluye todo lo que el diseño lineal ignora:
+
+\begin{itemize}
+  \item Péndulo no lineal completo \eqref{eq:pendulo}, con rozamiento seco.
+  \item Carro con el modelo \eqref{eq:carro}, con su zona muerta y saturación de duty.
+  \item Cuantificación de los encoders en cuentas enteras, más ruido opcional de $\pm1$ cuenta.
+  \item Retardo de la acción de control de 1 a 14 ticks.
+  \item Error en el cero del ángulo (la varilla ``quieta'' no está exactamente abajo).
+  \item Más adelante: la resonancia de la transmisión (\cref{cap:resonancia}) y el rozamiento estático (\cref{sec:estatico}).
+\end{itemize}
+
+Los parámetros de la planta se pueden multiplicar por factores de error ($K$, $\tau$, $u_0$, $\omega_0$, $b$, $c$, $f_c$\dots). Con eso se hace el \textbf{Monte Carlo}: cientos de simulaciones, cada una con una planta distinta sorteada alrededor de la nominal.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/sim_nominal.pdf}
+  \caption{Simulación nominal del controlador final: swing-up en unas 3 oscilaciones, captura a los \SI{1,6}{\second} (línea vertical) y equilibrio. La banda verde marca la ventana de captura.}
+  \label{fig:simnominal}
+\end{figure}
+
+\section{Validación por Monte Carlo del primer diseño}
+
+Antes de la primera prueba en la maqueta, el primer diseño ($R=0,05$, sin integral, $k_v=10/K$) se sometió a dos baterías de 100 simulaciones:
+
+\begin{table}[ht]
+  \centering\small
+  \begin{tabularx}{\linewidth}{lXcccc}
+    \toprule
+    \textbf{Escenario} & \textbf{Perturbaciones} & \textbf{Equilibra} & \textbf{Captura} & \textbf{$x$ máx.} & \textbf{Régimen} \\
+    \midrule
+    Realista & $\pm$\SIrange{15}{25}{\percent} en la planta, ruido de 1 cuenta, \SI{1}{\milli\second} de retardo & 98/100 & 1,65 s & 8,5 cm (peor 18,3) & $\theta$: \ang{0,47} RMS \\
+    Pesimista & $\pm$\SIrange{20}{30}{\percent}, $\omega_0\pm\SI{5}{\percent}$, \SI{3}{\milli\second} de retardo & 91/100 & 1,79 s & 8,5 cm (peor 18,6) & $\theta$: \ang{0,30} RMS \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Monte Carlo del primer diseño (medianas, salvo que se indique otra cosa).}
+  \label{tab:mc1}
+\end{table}
+
+Los pocos fallos eran siempre del mismo tipo: una captura con el carro ya lanzado que lo llevaba más allá de \SI{19}{\centi\metre}. En la maqueta esto se traduce en una parada segura, no en un choque. Con estos resultados, el diseño estaba listo para probarse.
+
+\begin{practica}[: por qué tanto esfuerzo en simular]
+Cada prueba fallida en la maqueta cuesta tiempo (homing, espera, análisis) y puede dañar algo. Una simulación cuesta milisegundos. Pero la simulación solo es útil si incluye las imperfecciones reales. Con el modelo ideal, cualquier diseño ``funciona''. Lo que distingue un buen diseño es que funcione \emph{en todas} las plantas plausibles.
+\end{practica}

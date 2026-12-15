@@ -1,0 +1,139 @@
+\chapter{Introducción}
+\label{cap:intro}
+
+\section{Objetivo}
+
+El péndulo invertido sobre carro es uno de los problemas clásicos de la teoría de control. Una varilla gira libremente alrededor de un eje montado sobre un carro que se desplaza por un carril. El único actuador es el motor que mueve el carro. Con él hay que conseguir dos cosas:
+
+\begin{enumerate}
+  \item \textbf{Levantar el péndulo} desde la posición colgando hasta la vertical superior. Es lo que se llama \emph{swing-up}. El motor no tiene fuerza suficiente para subir la varilla de un tirón, así que hay que balancearla, inyectando energía poco a poco, como en un columpio.
+  \item \textbf{Mantenerlo en equilibrio} en la vertical superior, que es un punto de equilibrio \emph{inestable}, sin que el carro llegue a los extremos del carril.
+\end{enumerate}
+
+Este documento recoge el desarrollo completo del sistema en la maqueta del laboratorio. Empieza con la elección de los pines y termina con el controlador optimizado. No se limita a presentar el resultado final. Explica también \textbf{por qué} se tomó cada decisión, qué se probó y qué salió mal, y cómo se pasó de un paso al siguiente. La intención es que un alumno pueda reproducir el trabajo paso a paso y, sobre todo, entender el razonamiento que hay detrás.
+
+\section{La maqueta}
+
+La maqueta (\cref{fig:esquema}) tiene los siguientes elementos:
+
+\begin{itemize}
+  \item \textbf{Microcontrolador:} placa NUCLEO-F446RE (STM32F446RE, Cortex-M4F a \SI{168}{\mega\hertz}, con FPU de simple precisión).
+  \item \textbf{Etapa de potencia:} placa de expansión X-NUCLEO-IHM04A1, basada en el doble puente en H L6206. El motor está conectado al \textbf{puente A}.
+  \item \textbf{Motor:} motor DC de \SI{12}{\volt}, alimentado a \SI{12}{\volt}. Mueve el carro mediante una transmisión.
+  \item \textbf{Sensor de posición del carro:} el encoder incremental en cuadratura del propio motor. Mide la posición \emph{en el motor}, no en el carro. Esta distinción será importante en el \cref{cap:resonancia}.
+  \item \textbf{Sensor del ángulo del péndulo:} encoder incremental Omron E6B2-CWZ6C, de \num{600} pulsos por vuelta (CPR), con salidas NPN en colector abierto.
+  \item \textbf{Finales de carrera:} dos microinterruptores, uno en cada extremo del recorrido, cableados con contacto normalmente cerrado (NC) a masa.
+  \item \textbf{Varilla:} unos \SI{13,5}{\centi\metre} de longitud, con el enganche en el eje. El centro de masas no está exactamente en la mitad de la varilla.
+\end{itemize}
+
+\begin{figure}[ht]
+  \centering
+  \begin{tikzpicture}[scale=1.25,>=Stealth]
+    % carril y topes
+    \draw[very thick,gris] (-4.4,0) -- (4.4,0);
+    \fill[pattern=north east lines,pattern color=gris] (-4.7,-0.3) rectangle (-4.4,0.7);
+    \fill[pattern=north east lines,pattern color=gris] (4.4,-0.3) rectangle (4.7,0.7);
+    % finales
+    \draw[fill=naranja!30,draw=naranja] (-4.4,0.05) rectangle (-4.15,0.35);
+    \draw[fill=naranja!30,draw=naranja] (4.15,0.05) rectangle (4.4,0.35);
+    \node[naranja!80!black,font=\scriptsize,align=center] at (-4.1,1.0) {LIM1\\(PA6)};
+    \node[naranja!80!black,font=\scriptsize,align=center] at (4.1,1.0) {LIM2\\(PA7)};
+    % motor y correa
+    \draw[fill=gris!25] (-4.3,-0.95) rectangle (-3.6,-0.45);
+    \node[font=\scriptsize] at (-3.95,-0.7) {M};
+    \draw[gris,decorate,decoration={zigzag,segment length=4,amplitude=1}] (-3.6,-0.6) -- (3.9,-0.6);
+    \node[font=\scriptsize,gris] at (0,-0.85) {transmisión};
+    \node[font=\scriptsize,align=center] at (-3.95,-1.35) {motor DC + encoder\\(posición $x$)};
+    % carro
+    \draw[fill=azul!20,draw=azul,thick,rounded corners=2pt] (0.3,0.05) rectangle (1.7,0.6);
+    \fill[gris] (0.55,0.05) circle (0.08) (1.45,0.05) circle (0.08);
+    \draw[gris] (1.0,0.05) -- (1.0,-0.6);
+    % péndulo arriba y colgando
+    \draw[line width=2pt,naranja] (1.0,0.6) -- ++(78:2.2);
+    \draw[line width=1.5pt,naranja!40,dashed] (1.0,0.6) -- ++(-95:1.5);
+    \fill[black] (1.0,0.6) circle (0.07);
+    \draw[dashed,gris] (1.0,0.6) -- (1.0,3.1);
+    \draw[->] (1.0,2.2) arc (90:78:1.6) node[pos=0.4,above] {$\theta$};
+    \node[font=\scriptsize,align=left,anchor=west] at (1.3,2.95) {$\theta=0$: vertical superior};
+    \node[font=\scriptsize,align=left,anchor=west] at (1.25,-0.2) {encoder E6B2 en el eje};
+    \draw[->] (1.0,-0.5) ++(-95:0.5) arc (-95:-70:0.95);
+    \node[font=\scriptsize] at (1.95,-0.75) {$\varphi$};
+    % eje x
+    \draw[->,thick,azul] (-1.0,1.4) -- (0.2,1.4) node[above,font=\small] {$x>0$};
+    \draw[azul] (-1.0,1.3) -- (-1.0,1.5) node[above,font=\scriptsize] {$x=0$ (centro)};
+    % cotas
+    \draw[<->,gris] (-4.15,-1.75) -- (4.15,-1.75) node[midway,fill=white,font=\scriptsize] {\SI{43,5}{\centi\metre} entre finales $=$ \num{4160} cuentas};
+  \end{tikzpicture}
+  \caption{Esquema de la maqueta y convenios de signos. La posición $x$ se mide en el encoder del motor, con $x=0$ en el punto medio entre los finales y $x>0$ hacia LIM2. El ángulo $\varphi$ se mide desde la posición colgando, y $\theta=\varphi-\pi$ desde la vertical superior.}
+  \label{fig:esquema}
+\end{figure}
+
+\section{Metodología}
+
+Todo el trabajo sigue el mismo ciclo, que conviene interiorizar porque es lo que separa un control que funciona \emph{por casualidad} de uno que funciona \emph{por diseño}:
+
+\begin{center}
+\begin{tikzpicture}[node distance=0.55cm,>=Stealth,
+  caja/.style={draw=azul,fill=azul!8,rounded corners=3pt,minimum width=2.1cm,minimum height=0.8cm,font=\small,align=center}]
+  \node[caja] (m) {Medir};
+  \node[caja,right=of m] (mo) {Modelar};
+  \node[caja,right=of mo] (d) {Diseñar};
+  \node[caja,right=of d] (s) {Simular\\(Monte Carlo)};
+  \node[caja,right=of s] (p) {Probar en\\la maqueta};
+  \draw[->,thick] (m) -- (mo);
+  \draw[->,thick] (mo) -- (d);
+  \draw[->,thick] (d) -- (s);
+  \draw[->,thick] (s) -- (p);
+  \draw[->,thick,naranja] (p.south) -- ++(0,-0.45) -| node[pos=0.25,below,font=\scriptsize] {discrepancias: medir lo que falta en el modelo} (m.south);
+\end{tikzpicture}
+\end{center}
+
+\begin{enumerate}
+  \item \textbf{Medir} antes de suponer. Cada parámetro del modelo se obtiene de un ensayo en la maqueta: escalones de tensión, oscilaciones libres, barridos de frecuencia\dots
+  \item \textbf{Modelar} con lo mínimo necesario. Empezamos con un modelo sencillo y solo añadimos un fenómeno cuando un experimento demuestra que hace falta, como la resonancia mecánica o el rozamiento estático.
+  \item \textbf{Diseñar} el control sobre el modelo, con criterios explícitos.
+  \item \textbf{Simular} el controlador \emph{exacto} que irá al microcontrolador. Simulamos tanto la planta nominal como cientos de plantas con los parámetros perturbados (Monte Carlo), además de ruido de cuantificación y retardos. Un diseño que solo funciona con la planta nominal no funcionará en la maqueta.
+  \item \textbf{Probar} en la maqueta, \emph{registrando todo}. Cada prueba deja un fichero CSV en \fich{logs/} y una gráfica. Cuando el resultado no coincide con la simulación, la diferencia indica qué falta en el modelo, y se vuelve al primer paso.
+\end{enumerate}
+
+Una regla práctica que se ha seguido siempre es la de \textbf{avanzar por pasos pequeños y comprobables}. Primero se movió el carro en lazo abierto, luego se buscaron los finales de carrera y después se midió el recorrido. Del péndulo se probó primero solo el swing-up hasta \ang{90}, luego hasta \ang{150}, y solo después la prueba completa. Cada paso valida una pieza antes de apoyarse en ella.
+
+\section{Organización del proyecto}
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabularx}{\linewidth}{>{\ttfamily}l X}
+    \toprule
+    \textrm{\textbf{Ruta}} & \textbf{Contenido} \\
+    \midrule
+    Core/Inc/board.h            & Pinout y constantes de la placa \\
+    Core/Src/bsp.c              & Configuración de relojes, timers (PWM, encoders, tick), GPIO, EXTI y UART \\
+    Core/Src/motor.c            & Puente H, protección por finales de carrera y lectura de encoders \\
+    Core/Src/control.c          & Tick de \SI{1}{\kilo\hertz}: modos (homing, velocidad, seno, \emph{run}\dots), registro de datos \\
+    Core/Src/pendulum.c         & Controlador del péndulo: observadores, swing-up, LQR, notch, lazo de aceleración \\
+    Core/Inc/pend\_gains.h      & Ganancias generadas automáticamente desde Python \\
+    Core/Src/main.c             & Protocolo de órdenes por UART \\
+    tools/lpctl.py              & Envío de órdenes y grabación de registros desde el PC \\
+    tools/plot\_run.py          & Análisis y gráficas de un ensayo completo \\
+    tools/ident/                & Identificación: carro, péndulo, barrido de frecuencia, resonancia \\
+    tools/sim/                  & Modelo, diseño (LQR, observadores), controlador de referencia, simulador y estudios de robustez \\
+    logs/                       & Todos los registros de ensayos (CSV) y sus gráficas \\
+    doc/                        & Este documento y el script que genera sus figuras \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Estructura del proyecto (carpeta \fich{LinearPendulum/claude/}).}
+  \label{tab:estructura}
+\end{table}
+
+\section{Resumen de resultados}
+
+Antes de entrar en detalle, este es el punto de llegada (\cref{cap:conclusiones}):
+
+\begin{itemize}
+  \item El péndulo sube desde la posición colgando hasta la vertical en \textbf{\SI{1,6}{\second}}, de forma repetible en todas las pruebas.
+  \item Se mantiene en equilibrio de forma indefinida. La prueba más larga duró \SI{67}{\second} y solo terminó porque se acabó el registro. En régimen, la varilla tiene una desviación típica de \ang{0,28} y el carro está centrado con una media de \SI{0,2}{\milli\metre}.
+  \item La vibración de \SI{11}{\hertz} que aparecía en las primeras versiones, causada por una resonancia mecánica de la transmisión, se redujo \textbf{unas 25 veces}.
+  \item Tras la captura, el carro se desplaza como mucho \SI{5,6}{\centi\metre} de los \SI{19}{\centi\metre} disponibles.
+  \item El control absorbe empujones moderados con el dedo sin perder el equilibrio.
+\end{itemize}

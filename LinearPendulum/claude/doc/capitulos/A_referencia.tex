@@ -1,0 +1,99 @@
+\chapter{Referencia práctica}
+\label{app:referencia}
+
+\section{Cómo reproducir el trabajo}
+
+\begin{lstlisting}[style=sh]
+# compilar y grabar el firmware (desde LinearPendulum/claude/)
+make -j8 && make flash
+
+# comprobar los sensores: mover a mano el carro y el péndulo durante 20 s
+python3 tools/lpctl.py mon -d 20
+
+# homing y medida del recorrido
+python3 tools/lpctl.py rec -d 40 -u "C,centro" -u "H,FALLO" home
+python3 tools/travel_test.py -n 10 -v 800 -o logs/travel.csv
+
+# identificación
+python3 tools/ident/fit_cart.py                     # usa logs/id_cart_*.csv
+python3 tools/ident/fit_pend.py logs/pend_free_1.csv
+python3 tools/ident/sweep.py -o logs/sweep.csv      # tras 'home', varilla colgando
+python3 tools/ident/fit_resonance.py logs/sweep.csv
+
+# diseño, cabecera de ganancias y verificación C frente a Python
+python3 tools/sim/design.py
+python3 tools/sim/gen_header.py
+gcc -O2 -shared -fPIC -ICore/Inc -o /tmp/libpend.so Core/Src/pendulum.c -lm
+python3 tools/sim/sim_c.py /tmp/libpend.so
+
+# estudios de robustez
+python3 tools/sim/robust.py          # malla de 27 plantas con resonancia
+python3 tools/sim/mc_res.py          # Monte Carlo de 100 plantas
+
+# prueba completa en la maqueta y análisis
+python3 tools/lpctl.py rec -d 60 -u "Q,estado=FALLO" -u "P,RUN: FALLO" \
+        -u "H,FALLO" -o logs/prueba.csv --stop run
+python3 tools/plot_run.py logs/prueba.csv
+
+# figuras de este documento
+python3 doc/figs/make_figs.py
+\end{lstlisting}
+
+\begin{tcolorbox}[colback=naranja!5,colframe=naranja!80!black,title={\bfseries\small Seguridad en la maqueta},fonttitle=\small]
+Durante el swing-up la varilla gira deprisa y el carro acelera hasta unos \SI{10}{\metre\per\second\squared}. Hay que mantener las manos fuera de la zona de giro, tener a mano el corte de la fuente de \SI{12}{\volt} y saber que \cmd{python3 tools/lpctl.py cmd stop} detiene el motor en cualquier momento.
+\end{tcolorbox}
+
+\section{Órdenes por UART}
+
+\begin{table}[ht]
+  \centering\small
+  \begin{tabularx}{\linewidth}{>{\ttfamily}l X}
+    \toprule
+    \textrm{\textbf{Orden}} & \textbf{Efecto} \\
+    \midrule
+    stop & Detiene cualquier modo y deshabilita el puente \\
+    open <u> <ms> & Duty constante $u$ durante \texttt{ms} (lazo abierto) \\
+    vel <v> <ms> & Lazo PI de velocidad a $v$ cuentas/s \\
+    goto <pos> & Lleva el carro a la posición indicada (cuentas) \\
+    home & Homing con encoder: busca ambos finales y centra ($x=0$) \\
+    ohome & Homing en lazo abierto por tiempos (sin encoder) \\
+    run & Secuencia completa: homing, espera de la varilla, swing-up y equilibrio \\
+    sine <A> <f> & Aceleración senoidal del carro (identificación) \\
+    sinems <ms> & Duración de cada seno \\
+    pget / pdef & Muestra / restaura los parámetros del controlador \\
+    pset <n> <v> & Cambia el parámetro \texttt{n}; ver lista abajo \\
+    zero / pzero & Pone a cero el encoder del carro / del péndulo \\
+    limdir <i> <s> & Fija el sentido que lleva al final $i$ \\
+    log <div> & Divisor de registro fuera del control (1 = \SI{1}{\kilo\hertz}) \\
+    tgz & Pone a cero los contadores de conmutaciones por pin \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Órdenes principales (\fich{Core/Src/main.c}).}
+  \label{tab:ordenes}
+\end{table}
+
+\paragraph{Parámetros de \cmd{pset}.} \texttt{k0}--\texttt{k4} (LQR), \texttt{k2ms} (transición tras la captura), \texttt{ximax}, \texttt{notch} (0/1), \texttt{kv}, \texttt{umax}, \texttt{ke}, \texttt{eref}, \texttt{estep}, \texttt{emax}, \texttt{aswing}, \texttt{kpx}, \texttt{kdx}, \texttt{xsoft}, \texttt{kick}, \texttt{kickms}, \texttt{thcatch}, \texttt{wcatch}, \texttt{thlost}, \texttt{abal}, \texttt{xfault}, \texttt{fcmode}, \texttt{fck}, \texttt{fcv}, \texttt{fcvst}, \texttt{dith}, \texttt{dithms}, \texttt{settle}, \texttt{settlecnt} y \texttt{runlog}.
+
+\section{Registros de ensayos}
+
+\begin{table}[ht]
+  \centering\small
+  \begin{tabularx}{\linewidth}{>{\ttfamily}l X}
+    \toprule
+    \textrm{\textbf{Fichero}} & \textbf{Ensayo} \\
+    \midrule
+    ohome\_*.csv, home\_*.csv & Homing en lazo abierto y con encoder \\
+    travel\_10.csv & Recorrido entre finales, 10 ciclos \\
+    id\_cart\_*.csv & Escalones de duty para identificar el carro \\
+    pend\_free\_1.csv & Golpe de carro y oscilación libre del péndulo \\
+    swing\_1.csv, swing\_150.csv & Swing-up a \ang{90} y a \ang{150}, sin captura \\
+    full\_1.csv, full\_2.csv & Primeras pruebas completas \\
+    sweep\_1.csv & Barrido de frecuencia (resonancia) \\
+    full\_3.csv & Con $R=1$ + notch \\
+    full\_4.csv, full\_5.csv & Con ganancias rígidas tras la captura; incluyen empujones \\
+    full\_video*.csv & Pruebas grabadas en vídeo \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Ficheros de \fich{logs/}. Formato: \texttt{t\_ms, pos, pend, vref, vel, u\_x1000, flags}.}
+  \label{tab:logs}
+\end{table}

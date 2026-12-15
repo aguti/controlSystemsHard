@@ -1,0 +1,138 @@
+\chapter{Refinamiento: la captura y el rozamiento del carro}
+\label{cap:refinamiento}
+
+Eliminada la vibración, en \fich{full\_3} quedaban dos aspectos mejorables:
+\begin{enumerate}
+  \item \textbf{La captura era más brusca}. Con el LQR más suave ($R=1$), el carro llegó a \SI{14,1}{\centi\metre} justo después de capturar el péndulo. Seguía dentro del límite de \SI{19}{\centi\metre}, pero con poco margen para absorber una perturbación en ese momento.
+  \item \textbf{Una oscilación lenta del carro} de unos $\pm\SI{2}{\centi\metre}$, con periodo de varios segundos.
+\end{enumerate}
+
+\section{La excursión del carro tras la captura}
+
+\subsection{Primer intento: estrechar la ventana de captura}
+\label{sec:captura-ventana}
+
+La hipótesis era que el péndulo se capturaba ``demasiado lejos'' de la vertical y el LQR tenía que corregir mucho. Se simularon 100 plantas aleatorias para cada ventana (\fich{catch\_eval.py}):
+
+\begin{table}[ht]
+  \centering\small
+  \begin{tabular}{lcccc}
+    \toprule
+    \textbf{Ventana ($\theta$ / $\omega$)} & \textbf{Éxito} & \textbf{Captura (mediana)} & \textbf{$x$ máx. (mediana / p90)} & \textbf{$x$ máx. (peor)} \\
+    \midrule
+    \ang{20} / 4 rad/s & 97 & 1,60 s & 8,3 / 13,4 cm & 19,0 cm \\
+    \ang{15} / 4 rad/s & 99 & 1,63 s & 8,3 / 13,7 cm & 18,9 cm \\
+    \ang{12} / 3 rad/s & 95 & 1,65 s & 9,0 / 14,1 cm & 18,5 cm \\
+    \ang{10} / 2,5 rad/s & 94 & 1,68 s & 9,0 / 13,9 cm & 17,2 cm \\
+    \ang{8} / 2 rad/s & 95 & 1,74 s & 8,9 / 14,4 cm & 17,8 cm \\
+    \bottomrule
+  \end{tabular}
+  \caption{Efecto de la ventana de captura (simulación, 100 plantas).}
+  \label{tab:ventana}
+\end{table}
+
+\textbf{No sirve}. La excursión no depende del ángulo de captura, sino de la \emph{posición y la velocidad del carro} en ese instante, que vienen del swing-up. Se mantiene la ventana de \ang{20} y \SI{4}{\radian\per\second}.
+
+\subsection{Segundo intento: más peso a la posición en el LQR}
+
+Si el LQR diera más importancia a $x$ (subiendo $Q_x$ y $Q_v$), recogería antes el carro. El estudio (\fich{xq\_eval.py}) mostró que efectivamente reduce la excursión, pero \textbf{devuelve la vibración}. Con $Q_x=600$, por ejemplo, la peor planta de la malla de resonancia vuelve a vibrar con \SI{5,3}{\metre\per\second\squared}. Más ganancia de posición implica más ganancia total del lazo a \SI{11}{\hertz}. Es el mismo compromiso del \cref{cap:resonancia}.
+
+\subsection{Solución: ganancias rígidas solo tras la captura}
+
+La clave es que los dos requisitos actúan \emph{en momentos distintos}. Tras la captura importa recoger el carro rápido, y en régimen importa no excitar la resonancia. La vibración tarda en crecer, así que un periodo corto con ganancias altas no le da tiempo a desarrollarse.
+
+Así que se usan \textbf{dos juegos de ganancias}. En la captura se aplica $K_2$, diseñado con $Q=\mathrm{diag}(600,20,30,0,5)$, y en \SI{1}{\second} se pasa \emph{linealmente} al $K$ nominal:
+\begin{equation}
+  K(t) = \Big(1-\tfrac{t}{T}\Big)\,K_2 + \tfrac{t}{T}\,K, \qquad 0\le t\le T = \SI{1}{\second}
+\end{equation}
+La transición lineal evita saltos en la acción de control. El resultado es
+\begin{equation*}
+  K_2 = (-26,5,\ -13,5,\ -46,0,\ -4,30,\ -4,40),
+\end{equation*}
+con una ganancia de posición 2,4 veces mayor que la del $K$ nominal.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/sched.pdf}
+  \caption{Excursión máxima del carro tras la captura en 100 plantas simuladas, para distintos juegos de ganancias de captura y tiempos de transición.}
+  \label{fig:sched}
+\end{figure}
+
+Se eligió $Q_x=600$, $Q_v=20$ y \SI{1}{\second} (\cref{fig:sched}). Los juegos más agresivos reducían algo más la excursión, pero aumentaban mucho la actividad durante la transición: la desviación de $a$ en el percentil 90 pasaba de 1,7 a 2,7--\SI{4,1}{\metre\per\second\squared}.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{figs/catch.pdf}
+  \caption{Maqueta: posición del carro y ángulo en los \SI{4}{\second} siguientes a la captura, con el LQR suave solo (\fich{full\_3}) y con ganancias rígidas que pasan al suave en \SI{1}{\second} (\fich{full\_5}, \fich{full\_video\_3}).}
+  \label{fig:catch}
+\end{figure}
+
+\paragraph{Resultado en la maqueta.} La excursión tras la captura bajó de \SI{14,1}{\centi\metre} a \textbf{5,5--\SI{5,8}{\centi\metre}} en las tres pruebas realizadas (\cref{fig:catch}), sin que volviera la vibración: desviación de $a$ en régimen de 0,17--\SI{0,19}{\metre\per\second\squared}.
+
+\section{El ciclo lento del carro: rozamiento estático}
+\label{sec:estatico}
+
+\subsection{Diagnóstico}
+
+En equilibrio, el carro hacía movimientos lentos de unos centímetros. El análisis de \fich{full\_video\_2} mostró que \textbf{el \SI{75}{\percent} del tiempo el carro está parado} (velocidad menor de \SI{2}{\milli\metre\per\second}), y que el duty hace escalones de $\pm0,1$ en torno al umbral de arranque. Es un ciclo de \emph{pegado-deslizamiento} (\emph{stick-slip}): el carro está parado, el integrador y el ángulo van acumulando error hasta que el duty supera el rozamiento estático, el carro arranca, se pasa y vuelve a pegarse.
+
+\subsection{Ensayo de arranque}
+
+El modelo \eqref{eq:carro} tiene un solo valor de rozamiento ($u_0=0,056$), ajustado con escalones grandes. Para estudiar lo que ocurre a muy baja velocidad, se aplicaron duties constantes pequeños durante \SI{0,4}{\second} y se midió el desplazamiento:
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.55\linewidth]{figs/stiction.pdf}
+  \caption{Ensayo de arranque: desplazamiento en \SI{0,4}{\second} con duty constante. Por debajo de 0,06 el carro apenas se mueve (unas pocas cuentas de holgura). A partir de 0,07, se desliza.}
+  \label{fig:stiction}
+\end{figure}
+
+El carro no arranca hasta un duty de unos \textbf{0,065}, superior al $u_0$ dinámico, y una vez en marcha a baja velocidad necesita menos. Es el \textbf{efecto Stribeck}: el rozamiento estático es mayor que el dinámico. Se añadió al simulador:
+\begin{itemize}
+  \item Si el carro está parado, no se mueve mientras $|u|\le u_s=0,065$.
+  \item En movimiento, el rozamiento es $u_f(v)=u_0-(u_0-u_{k0})\,e^{-|v|/v_s}$, con $u_{k0}=0,040$ y $v_s=\num{1000}$ cuentas/s.
+  \item Si la velocidad cruza por cero sin fuerza suficiente, el carro se pega.
+\end{itemize}
+
+\subsection{Compensaciones probadas}
+
+\begin{table}[ht]
+  \centering\footnotesize\setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lccccc@{}}
+    \toprule
+    \textbf{Variante} & \textbf{Equilibra} & \textbf{$x$ desv. (media / peor)} & \textbf{$\theta$ desv.} & \textbf{Desv. de $a$} & \textbf{Pegado} \\
+    \midrule
+    Base (sin cambio) & 6/6 & 3,9 / 12,7 mm & \ang{0,19} & 0,12 & \SI{33}{\percent} \\
+    Compensación del estático & 6/6 & 9,4 / 15,1 mm & \ang{0,43} & 0,14 & \SI{13}{\percent} \\
+    Ídem, más agresiva & 5/6 & 14,1 / 15,9 mm & \ang{0,65} & 0,18 & \SI{3}{\percent} \\
+    \emph{Dither} 0,03 & 6/6 & 5,7 / 14,0 mm & \ang{0,25} & 0,12 & \SI{23}{\percent} \\
+    \emph{Dither} 0,05 & 6/6 & 6,2 / 14,2 mm & \ang{0,27} & 0,12 & \SI{19}{\percent} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Compensaciones del rozamiento estático en simulación (6 plantas, \SI{35}{\second}). ``Pegado'' es la fracción del tiempo con el carro parado.}
+  \label{tab:friccion}
+\end{table}
+
+Se probaron dos ideas clásicas:
+\begin{itemize}
+  \item \textbf{Compensar el rozamiento estático} en la prealimentación del lazo interno: un término adicional $(u_s-u_{k0})\,e^{-|v|/v_{st}}$ cerca de $v=0$.
+  \item \textbf{\emph{Dither}}: superponer al duty una onda cuadrada de pequeña amplitud y alta frecuencia (\SI{125}{\hertz}), que mantiene el carro ``despegado''.
+\end{itemize}
+
+\textbf{Ninguna mejora}. La compensación consigue que el carro no se pegue (del \SI{33}{\percent} al \SI{3}{\percent} del tiempo), pero a costa de que se mueva \emph{más}: la sobrecompensación lo empuja de un lado a otro, y el ángulo empeora. El \emph{dither} no aporta nada apreciable.
+
+\begin{leccion}[: un resultado negativo también es un resultado]
+Las dos compensaciones quedaron implementadas en el firmware, \emph{desactivadas} y ajustables en caliente (\cmd{pset fcmode}, \cmd{pset dith}), por si en el futuro conviene probarlas en la maqueta. Documentar lo que \emph{no} funciona y por qué evita que alguien repita el mismo camino. En este caso, el ciclo lento apenas afecta al péndulo (\ang{0,3} de desviación) y la solución de fondo sería mecánica: reducir el rozamiento del carril o de la transmisión.
+\end{leccion}
+
+\section{Perturbaciones externas}
+
+En dos de las pruebas (\fich{full\_4} y \fich{full\_5}) se empujó la varilla con el dedo durante el equilibrio, para ver cómo responde el control ante perturbaciones:
+
+\begin{itemize}
+  \item \textbf{Toques pequeños}: se absorben sin que se distingan en los datos, con desviaciones menores de \ang{1,5}.
+  \item \textbf{Toque medio}, que lleva la varilla a \ang{7} con \SI{2,6}{\radian\per\second}: se recupera, con un desplazamiento del carro de \SI{11}{\centi\metre}.
+  \item \textbf{Toque grande}, de \ang{18} y \SI{4,6}{\radian\per\second}: el control pide la aceleración máxima (\SI{10}{\metre\per\second\squared}), pero el carro llega al límite de \SI{19}{\centi\metre} y se activa la parada segura.
+\end{itemize}
+
+El último caso marca el \textbf{límite físico} de la maqueta con este control: para recuperar una perturbación así hace falta más recorrido o más aceleración. El carro, con duty saturado, solo alcanza unos \SI{5}{\metre\per\second\squared}.
