@@ -1,0 +1,36 @@
+#ifndef PENDULUM_H
+#define PENDULUM_H
+#include <stdint.h>
+
+/*
+ * Swing-up por energía + equilibrio LQR. Réplica 1:1 de tools/sim/ctrl.py (validado en simulación).
+ * Entrada de control: aceleración del carro (m/s^2); un lazo interno la convierte en duty con el
+ * modelo identificado del carro. Ángulos: phi desde la posición colgando (sentido del encoder),
+ * theta = phi - pi envuelto a (-pi, pi], 0 = arriba.
+ */
+
+typedef enum { PS_SWING = 1, PS_BALANCE = 2, PS_FAULT = 3 } pstate_t;
+
+typedef struct {
+    float k[5];
+    float xi_max;
+    float kv, umax;
+    float ke, e_ref, e_step, e_max, a_swing, kpx_sw, kdx_sw, x_soft, kick_a;
+    uint32_t kick_ms;
+    float th_catch, w_catch, th_lost, a_bal, x_fault;
+} pgains_t;
+
+extern volatile pgains_t g_pg;
+
+void     pend_gains_default(void);
+void     pend_reset(int32_t xc, int32_t pc);   /* pc = 0 con el péndulo colgando en reposo */
+float    pend_step(int32_t xc, int32_t pc);    /* un tick de 1 ms; devuelve el duty */
+pstate_t pend_state(void);
+float    pend_theta(void);    /* rad */
+float    pend_omega(void);    /* rad/s */
+float    pend_x(void);        /* m */
+float    pend_acmd(void);     /* m/s^2 */
+float    pend_energy(void);
+uint8_t  pend_fault_reason(void);   /* 1: |x| > x_fault */
+int      pend_param_set(const char *name, float v);   /* 0 si existe */
+#endif

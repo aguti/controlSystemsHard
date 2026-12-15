@@ -1,0 +1,238 @@
+/*
+ * Péndulo invertido lineal — NUCLEO-F446RE + X-NUCLEO-IHM04A1
+ * Fase 1: accionamiento del carro, finales de carrera y búsqueda de topes (homing).
+ *
+ * Protocolo serie (460800 8N1, líneas terminadas en '\n'):
+ *   stop                      motor deshabilitado
+ *   open <duty> <ms>          lazo abierto (duty limitado a umax)
+ *   tail <ms>                 tras 'open', sigue registrando <ms> con el motor frenado (def. 500)
+ *   vel <cuentas/s> <ms>      lazo de velocidad
+ *   goto <cuentas>            mover a una posición
+ *   run                       homing -> espera a que la varilla esté quieta (= abajo) -> swing-up + LQR
+ *   pset <nombre> <v> | pget | pdef   parámetros del control del péndulo (ver pendulum.c)
+ *   home                      busca los dos topes y deja el carro en el centro (centro = 0)
+ *   ohome                     igual pero SIN encoder: lazo abierto, finales de carrera y tiempos
+ *   ohduty <duty> | ohtime <ms>   duty y timeout por tramo del homing en lazo abierto
+ *   umax|kvp|kvi|kx|vhome|vmax|backoff|tol|hdir|log <v>
+ *   limdir <i> <+1|-1|0>      fija a mano el sentido que lleva al final i
+ *   zero | pzero | get
+ * Salida:
+ *   D,<t_ms>,<pos>,<pend>,<vref>,<vel>,<u_x1000>,<flags>     (flags: bit0 LIM1, bit1 LIM2, bits4-7 homing)
+ *   P,...  parámetros/estado     L/R,... final pulsado/liberado     H,... homing     E,... tope encontrado
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "board.h"
+#include "control.h"
+#include "motor.h"
+#include "pendulum.h"
+
+#define TXN 8192u
+static char txbuf[TXN];
+static volatile uint32_t tx_w, tx_r, tx_len;
+static char rxline[96];
+static volatile uint32_t rx_n;
+static volatile bool line_ready;
+static uint8_t rx_byte;
+
+static void tx_kick(void)
+{
+    if (huart2.gState != HAL_UART_STATE_READY || tx_r == tx_w) return;
+    uint32_t start = tx_r % TXN;
+    uint32_t n = tx_w - tx_r;
+    if (start + n > TXN) n = TXN - start;
+    tx_len = n;
+    HAL_UART_Transmit_IT(&huart2, (uint8_t *)&txbuf[start], (uint16_t)n);
+}
+
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *h)
+{
+    tx_r += tx_len;
+    tx_len = 0;
+    tx_kick();
+}
+
+static void tx_puts(const char *s)
+{
+    size_t n = strlen(s);
+    while (TXN - (tx_w - tx_r) < n) { __disable_irq(); tx_kick(); __enable_irq(); }
+    for (size_t i = 0; i < n; i++) txbuf[(tx_w + i) % TXN] = s[i];
+    __disable_irq(); tx_w += n; __enable_irq();
+    __disable_irq(); tx_kick(); __enable_irq();
+}
+
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *h)
+{
+    char c = (char)rx_byte;
+    if (!line_ready) {
+        if (c == '\n' || c == '\r') { if (rx_n) { rxline[rx_n] = 0; line_ready = true; } }
+        else if (rx_n < sizeof(rxline) - 1) rxline[rx_n++] = c;
+    }
+    HAL_UART_Receive_IT(&huart2, &rx_byte, 1);
+}
+
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *h)
+{
+    HAL_UART_Receive_IT(&huart2, &rx_byte, 1);
+}
+
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *h)
+{
+    if (h->Instance == TIM6) control_tick();
+}
+
+static void print_params(void)
+{
+    char b[320];
+    snprintf(b, sizeof b,
+             "P,umax=%.3f,kvp=%.5f,kvi=%.5f,kx=%.2f,vhome=%.0f,vmax=%.0f,backoff=%ld,tol=%ld,hdir=%d,log=%lu,"
+             "mode=%d,hs=%d,homed=%d,pos=%ld,pend=%ld,lim=%d%d,raw=%d%d,limdir=%d,%d,travel=%ld,%ld,ohduty=%.3f,ohs=%d,oT=%lu,%lu,tg=%lu/%lu/%lu/%lu,lv=%lx\n",
+             g_par.umax, g_par.kvp, g_par.kvi, g_par.kx, g_par.vhome, g_par.vmax, (long)g_par.backoff,
+             (long)g_par.tol, g_par.hdir, (unsigned long)g_par.log_div,
+             (int)control_mode(), (int)control_home_state(), (int)control_homed(),
+             (long)enc_motor(), (long)enc_pend(),
+             limit_pressed(0), limit_pressed(1), limit_raw(0), limit_raw(1),
+             limit_dir(0), limit_dir(1), (long)control_travel(0), (long)control_travel(1),
+             g_par.oh_duty, (int)control_ohome_state(), (unsigned long)control_otravel(0), (unsigned long)control_otravel(1),
+             (unsigned long)control_toggles(0), (unsigned long)control_toggles(1), (unsigned long)control_toggles(2),
+             (unsigned long)control_toggles(3), (unsigned long)control_pinlevels());
+    tx_puts(b);
+}
+
+static void print_pgains(void)
+{
+    char b[400];
+    const volatile pgains_t *g = &g_pg;
+    snprintf(b, sizeof b,
+             "Q,k=%.3f/%.3f/%.3f/%.4f/%.3f,ximax=%.3f,kv=%.6f,umax=%.2f,ke=%.4f,eref=%.3f,estep=%.3f,emax=%.3f,aswing=%.2f,"
+             "kpx=%.2f,kdx=%.2f,xsoft=%.3f,kick=%.2f,kickms=%lu,thcatch=%.1f,wcatch=%.2f,thlost=%.1f,abal=%.2f,xfault=%.3f,"
+             "settle=%lu/%ld,runlog=%lu\n",
+             g->k[0], g->k[1], g->k[2], g->k[3], g->k[4], g->xi_max, g->kv, g->umax, g->ke, g->e_ref, g->e_step, g->e_max, g->a_swing,
+             g->kpx_sw, g->kdx_sw, g->x_soft, g->kick_a, (unsigned long)g->kick_ms, g->th_catch * 57.2958f, g->w_catch,
+             g->th_lost * 57.2958f, g->a_bal, g->x_fault,
+             (unsigned long)g_par.settle_ms, (long)g_par.settle_cnt, (unsigned long)g_par.run_log_div);
+    tx_puts(b);
+}
+
+static void handle_line(char *l)
+{
+    char cmd[16] = {0};
+    float a = 0, b = 0;
+    int n = sscanf(l, "%15s %f %f", cmd, &a, &b);
+    if (n < 1) return;
+    if (!strcmp(cmd, "pset")) {             /* pset <nombre> <valor>: parámetros del control del péndulo */
+        char name[16] = {0};
+        float v;
+        if (sscanf(l, "%*s %15s %f", name, &v) == 2) {
+            if (!strcmp(name, "settle")) g_par.settle_ms = (uint32_t)v;
+            else if (!strcmp(name, "settlecnt")) g_par.settle_cnt = (int32_t)v;
+            else if (!strcmp(name, "runlog")) g_par.run_log_div = (uint32_t)v;
+            else if (control_mode() == MODE_RUN || pend_param_set(name, v) != 0) { tx_puts("X,pset\n"); return; }
+        } else { tx_puts("X,pset\n"); return; }
+        print_pgains();
+        return;
+    }
+    if (!strcmp(cmd, "pget"))  { print_pgains(); return; }
+    if (!strcmp(cmd, "pdef"))  { if (control_mode() != MODE_RUN) pend_gains_default(); print_pgains(); return; }
+    if (!strcmp(cmd, "stop"))       control_set_mode(MODE_IDLE);
+    else if (!strcmp(cmd, "open") && n == 3) { g_par.open_duty = a; g_par.open_ms = (uint32_t)b; control_set_mode(MODE_OPEN); }
+    else if (!strcmp(cmd, "tail") && n == 2 && a >= 0 && a <= 60000) g_par.open_tail = (uint32_t)a;
+    else if (!strcmp(cmd, "vel") && n == 3)  { g_par.vel_ref = a; g_par.vel_ms = (uint32_t)b; control_set_mode(MODE_VEL); }
+    else if (!strcmp(cmd, "goto") && n == 2) { g_par.goto_pos = (int32_t)a; control_set_mode(MODE_GOTO); }
+    else if (!strcmp(cmd, "home"))  control_set_mode(MODE_HOME);
+    else if (!strcmp(cmd, "run"))   control_set_mode(MODE_RUN);
+    else if (!strcmp(cmd, "ohome")) control_set_mode(MODE_OHOME);
+    else if (!strcmp(cmd, "ohduty") && n == 2 && a > 0 && a <= 1) g_par.oh_duty = a;
+    else if (!strcmp(cmd, "ohtime") && n == 2 && a >= 1000) g_par.oh_timeout = (uint32_t)a;
+    else if (!strcmp(cmd, "umax") && n == 2 && a >= 0 && a <= 1) g_par.umax = a;
+    else if (!strcmp(cmd, "kvp") && n == 2)  g_par.kvp = a;
+    else if (!strcmp(cmd, "kvi") && n == 2)  g_par.kvi = a;
+    else if (!strcmp(cmd, "kx") && n == 2)   g_par.kx = a;
+    else if (!strcmp(cmd, "vhome") && n == 2) g_par.vhome = a;
+    else if (!strcmp(cmd, "vmax") && n == 2) g_par.vmax = a;
+    else if (!strcmp(cmd, "backoff") && n == 2) g_par.backoff = (int32_t)a;
+    else if (!strcmp(cmd, "tol") && n == 2)  g_par.tol = (int32_t)a;
+    else if (!strcmp(cmd, "hdir") && n == 2) g_par.hdir = a >= 0 ? 1 : -1;
+    else if (!strcmp(cmd, "log") && n == 2)  g_par.log_div = (uint32_t)a;
+    else if (!strcmp(cmd, "limdir") && n == 3 && (a == 0 || a == 1)) limit_set_dir((int)a, b > 0 ? 1 : (b < 0 ? -1 : 0));
+    else if (!strcmp(cmd, "zero"))  enc_motor_set(0);
+    else if (!strcmp(cmd, "pzero")) enc_pend_zero();
+    else if (!strcmp(cmd, "get"))   { }
+    else if (!strcmp(cmd, "tgz"))   control_toggles_zero();
+    else { tx_puts("X,unknown\n"); return; }
+    print_params();
+}
+
+static const char *fail_txt(int32_t c)
+{
+    switch (c) {
+    case 1: return "mismo final dos veces";
+    case 2: return "atasco buscando tope (sin final de carrera?)";
+    case 3: return "timeout buscando tope";
+    case 4: return "atasco al separarse del final";
+    case 5: return "timeout al separarse del final";
+    case 6: return "timeout yendo al centro";
+    default: return "?";
+    }
+}
+
+int main(void)
+{
+    bsp_init();
+    control_init();
+    HAL_UART_Receive_IT(&huart2, &rx_byte, 1);
+    tx_puts("I,pendulum ready\n");
+    print_params();
+
+    uint32_t last_drop = 0;
+    char b[128];
+    sample_t s;
+    event_t e;
+    while (1) {
+        if (line_ready) { handle_line(rxline); rx_n = 0; line_ready = false; }
+        while (control_pop_sample(&s)) {
+            snprintf(b, sizeof b, "D,%lu,%ld,%ld,%d,%d,%d,%u\n", (unsigned long)s.t_ms, (long)s.pos, (long)s.pend,
+                     s.vref, s.vel, s.u_m, s.flags);
+            tx_puts(b);
+        }
+        while (control_pop_event(&e)) {
+            switch (e.code) {
+            case 'L': snprintf(b, sizeof b, "L,lim%ld pulsado,pos=%ld,dir=%ld\n", (long)e.a + 1, (long)e.b, (long)e.c); break;
+            case 'R': snprintf(b, sizeof b, "R,lim%ld liberado,pos=%ld\n", (long)e.a + 1, (long)e.b); break;
+            case 'E': snprintf(b, sizeof b, "E,tope lim%ld en pos=%ld (sentido %+ld)\n", (long)e.a + 1, (long)e.b, (long)e.c); break;
+            case 'H':
+                if (e.a == H_FAIL) snprintf(b, sizeof b, "H,FALLO,pos=%ld,%s\n", (long)e.b, fail_txt(e.c));
+                else snprintf(b, sizeof b, "H,fase=%ld,pos=%ld\n", (long)e.a, (long)e.b);
+                break;
+            case 'C': snprintf(b, sizeof b, "C,centro: lim1=%ld lim2=%ld (cuentas desde el centro), err=%ld\n", (long)e.a, (long)e.b, (long)e.c); break;
+            case 'G': snprintf(b, sizeof b, "G,goto fin pos=%ld err=%ld%s\n", (long)e.a, (long)e.b, e.c ? " TIMEOUT" : ""); break;
+            case 'O':
+                if (e.a == O_FAIL) snprintf(b, sizeof b, "O,FALLO,t=%ld ms,%s\n", (long)e.b, fail_txt(e.c));
+                else if (e.a == O_DONE) snprintf(b, sizeof b, "O,HECHO en el centro,t=%ld ms\n", (long)e.b);
+                else snprintf(b, sizeof b, "O,fase=%ld,t=%ld ms,sentido=%+ld\n", (long)e.a, (long)e.b, (long)e.c);
+                break;
+            case 'e': snprintf(b, sizeof b, "e,tope lim%ld alcanzado,t=%ld ms,sentido=%+ld\n", (long)e.a + 1, (long)e.b, (long)e.c); break;
+            case 'P':
+                if (e.a == R_HOME) snprintf(b, sizeof b, "P,RUN: buscando topes\n");
+                else if (e.a == R_SETTLE) snprintf(b, sizeof b, "P,RUN: carro centrado, esperando a que la varilla este quieta\n");
+                else if (e.a == R_CTRL) snprintf(b, sizeof b, "P,RUN: varilla quieta -> abajo = 0, arranca el control (x=%ld)\n", (long)e.b);
+                else snprintf(b, sizeof b, "P,RUN: FALLO la varilla no se queda quieta (pend=%ld)\n", (long)e.b);
+                break;
+            case 'Q':
+                if (e.a == PS_FAULT && e.c == 32767)
+                    snprintf(b, sizeof b, "Q,estado=FALLO,pos=%ld (final de carrera)\n", (long)e.b);
+                else
+                    snprintf(b, sizeof b, "Q,estado=%s,pos=%ld,theta=%.1f deg%s\n",
+                             e.a == PS_SWING ? "SWING" : (e.a == PS_BALANCE ? "EQUILIBRIO" : "FALLO"),
+                             (long)e.b, (double)e.c / 10.0, e.a == PS_FAULT ? " (|x| > xfault)" : "");
+                break;
+            case 'T': snprintf(b, sizeof b, "T,recorrido %s = %ld ms\n", e.a == 0 ? "A->B" : "B->A", (long)e.b); break;
+            case 'S': snprintf(b, sizeof b, "S,atasco pos=%ld\n", (long)e.a); break;
+            default:  snprintf(b, sizeof b, "?,%c\n", e.code); break;
+            }
+            tx_puts(b);
+        }
+        if (control_dropped() != last_drop) { last_drop = control_dropped(); tx_puts("W,dropped\n"); }
+    }
+}

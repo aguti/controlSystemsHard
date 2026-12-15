@@ -1,0 +1,170 @@
+#include "pendulum.h"
+#include "pend_gains.h"
+#include <math.h>
+#include <string.h>
+
+#define PI_F 3.14159265f
+
+volatile pgains_t g_pg;
+
+static pstate_t state;
+static uint32_t t_state;
+static float xh, vh, ph, wh;          /* observadores: x (m), v (m/s), phi (rad), omega (rad/s) */
+static float vref;                    /* lazo interno, cuentas/s */
+static float a_prev, a_cmd, energy, e_adapt, w_last, th_cur;
+static uint8_t fault_reason;
+static float xi;                      /* integral de x en equilibrio (m·s) */
+
+static inline float satf(float x, float m) { return x > m ? m : (x < -m ? -m : x); }
+
+void pend_gains_default(void)
+{
+    g_pg.k[0] = PG_K0; g_pg.k[1] = PG_K1; g_pg.k[2] = PG_K2; g_pg.k[3] = PG_K3; g_pg.k[4] = PG_K4;
+    g_pg.xi_max = PG_XI_MAX;
+    g_pg.kv = PG_KV; g_pg.umax = PG_UMAX;
+    g_pg.ke = PG_KE; g_pg.e_ref = PG_E_REF; g_pg.e_step = PG_E_STEP; g_pg.e_max = PG_E_MAX;
+    g_pg.a_swing = PG_A_SWING; g_pg.kpx_sw = PG_KPX_SW; g_pg.kdx_sw = PG_KDX_SW;
+    g_pg.x_soft = PG_X_SOFT; g_pg.kick_a = PG_KICK_A; g_pg.kick_ms = PG_KICK_MS;
+    g_pg.th_catch = PG_TH_CATCH; g_pg.w_catch = PG_W_CATCH; g_pg.th_lost = PG_TH_LOST;
+    g_pg.a_bal = PG_A_BAL; g_pg.x_fault = PG_X_FAULT;
+}
+
+void pend_reset(int32_t xc, int32_t pc)
+{
+    xh = (float)xc / PG_CNT_PER_M; vh = 0.0f;
+    ph = (float)pc * PG_RAD_PER_CNT; wh = 0.0f;
+    vref = 0.0f; a_prev = 0.0f; a_cmd = 0.0f;
+    state = PS_SWING; t_state = 0;
+    e_adapt = g_pg.e_ref; w_last = 0.0f;
+    fault_reason = 0;
+    xi = 0.0f;
+}
+
+static void observe(int32_t xc, int32_t pc)
+{
+    const float ts = PG_TS, a = a_prev;
+    /* carro: doble integrador con la aceleración pedida como entrada */
+    float xp = xh + ts * vh + 0.5f * ts * ts * a;
+    float vp = vh + ts * a;
+    float e = (float)xc / PG_CNT_PER_M - xp;
+    xh = xp + PG_LX1 * e;
+    vh = vp + PG_LX2 * e;
+    /* péndulo: modelo no lineal como predictor */
+    float alpha = -PG_W0 * PG_W0 * sinf(ph) - PG_C_VISC * wh - PG_B * a * cosf(ph);
+    float pp = ph + ts * wh + 0.5f * ts * ts * alpha;
+    float wp = wh + ts * alpha;
+    e = (float)pc * PG_RAD_PER_CNT - pp;
+    ph = pp + PG_LP1 * e;
+    wh = wp + PG_LP2 * e;
+}
+
+static float swing(float th, float w)
+{
+    const volatile pgains_t *g = &g_pg;
+    float a;
+    energy = 0.5f * w * w + PG_W0 * PG_W0 * (cosf(th) - 1.0f);   /* 0 arriba, -2 w0^2 abajo */
+    /* energía objetivo adaptativa: si se da la vuelta en la mitad superior sin capturarse, sube */
+    if (w * w_last < 0.0f && fabsf(th) < 0.5f * PI_F) {
+        e_adapt += g->e_step;
+        if (e_adapt > g->e_max) e_adapt = g->e_max;
+    }
+    w_last = w;
+    float e_ref = e_adapt * 2.0f * PG_W0 * PG_W0;
+    if (t_state < g->kick_ms && fabsf(w) < 0.5f) {
+        a = g->kick_a;                                   /* empujón inicial desde el reposo */
+    } else {
+        a = g->ke * (e_ref - energy) * PG_B * w * cosf(th);   /* dE/dt = w (b a cos th - roz.) */
+        a = satf(a, g->a_swing);
+    }
+    a += -g->kpx_sw * xh - g->kdx_sw * vh;               /* centrado del carro */
+    if ((xh > g->x_soft && a > 0.0f) || (xh < -g->x_soft && a < 0.0f))
+        a = -g->kpx_sw * 3.0f * (xh - copysignf(g->x_soft, xh)) - g->kdx_sw * vh;
+    return satf(a, g->a_swing);
+}
+
+static float balance(float th, float w)
+{
+    const volatile pgains_t *g = &g_pg;
+    xi = satf(xi + PG_TS * xh, g->xi_max);       /* integral de x: compensa el error del cero del ángulo */
+    float a = -(g->k[0] * xh + g->k[1] * vh + g->k[2] * th + g->k[3] * w + g->k[4] * xi);
+    return satf(a, g->a_bal);
+}
+
+/* Lazo interno: aceleración pedida -> duty, con el modelo del carro invertido + realimentación de v */
+static float accel_to_duty(float a)
+{
+    float ac = a * PG_CNT_PER_M;
+    float vmeas = vh * PG_CNT_PER_M;
+    vref += PG_TS * ac;
+    float u = (PG_TAU_CART * ac + vref) / PG_K_CART + PG_U0_CART * tanhf(vref / 100.0f)
+            + g_pg.kv * (vref - vmeas);
+    if (fabsf(u) > g_pg.umax) {          /* anti-windup: la referencia sigue a la medida */
+        u = satf(u, g_pg.umax);
+        vref = vmeas;
+    }
+    return u;
+}
+
+float pend_step(int32_t xc, int32_t pc)
+{
+    const volatile pgains_t *g = &g_pg;
+    observe(xc, pc);
+    float th = remainderf(ph - PI_F, 2.0f * PI_F);
+    float w = wh;
+    th_cur = th;
+    t_state++;
+
+    if (state != PS_FAULT && fabsf(xh) > g->x_fault) { state = PS_FAULT; fault_reason = 1; }
+    if (state == PS_SWING) {
+        if (fabsf(th) < g->th_catch && fabsf(w) < g->w_catch) { state = PS_BALANCE; t_state = 0; xi = 0.0f; }
+    } else if (state == PS_BALANCE) {
+        if (fabsf(th) > g->th_lost) { state = PS_SWING; t_state = 0; e_adapt = g->e_ref; w_last = 0.0f; }
+    }
+
+    float a;
+    if (state == PS_SWING) a = swing(th, w);
+    else if (state == PS_BALANCE) a = balance(th, w);
+    else { a_cmd = 0.0f; a_prev = 0.0f; return 0.0f; }
+    a_cmd = a;
+    float u = accel_to_duty(a);
+    a_prev = a;
+    return u;
+}
+
+pstate_t pend_state(void) { return state; }
+float pend_theta(void) { return th_cur; }
+float pend_omega(void) { return wh; }
+float pend_x(void) { return xh; }
+float pend_acmd(void) { return a_cmd; }
+float pend_energy(void) { return energy; }
+uint8_t pend_fault_reason(void) { return fault_reason; }
+
+int pend_param_set(const char *n, float v)
+{
+    volatile pgains_t *g = &g_pg;
+    if (!strcmp(n, "k0")) g->k[0] = v;
+    else if (!strcmp(n, "k1")) g->k[1] = v;
+    else if (!strcmp(n, "k2")) g->k[2] = v;
+    else if (!strcmp(n, "k3")) g->k[3] = v;
+    else if (!strcmp(n, "k4")) g->k[4] = v;
+    else if (!strcmp(n, "ximax")) g->xi_max = v;
+    else if (!strcmp(n, "kv")) g->kv = v;
+    else if (!strcmp(n, "umax") && v > 0.0f && v <= 1.0f) g->umax = v;
+    else if (!strcmp(n, "ke")) g->ke = v;
+    else if (!strcmp(n, "eref")) g->e_ref = v;
+    else if (!strcmp(n, "estep")) g->e_step = v;
+    else if (!strcmp(n, "emax")) g->e_max = v;
+    else if (!strcmp(n, "aswing")) g->a_swing = v;
+    else if (!strcmp(n, "kpx")) g->kpx_sw = v;
+    else if (!strcmp(n, "kdx")) g->kdx_sw = v;
+    else if (!strcmp(n, "xsoft")) g->x_soft = v;
+    else if (!strcmp(n, "kick")) g->kick_a = v;
+    else if (!strcmp(n, "kickms")) g->kick_ms = (uint32_t)v;
+    else if (!strcmp(n, "thcatch")) g->th_catch = v * PI_F / 180.0f;   /* en grados */
+    else if (!strcmp(n, "wcatch")) g->w_catch = v;
+    else if (!strcmp(n, "thlost")) g->th_lost = v * PI_F / 180.0f;     /* en grados */
+    else if (!strcmp(n, "abal")) g->a_bal = v;
+    else if (!strcmp(n, "xfault") && v > 0.0f && v < 0.21f) g->x_fault = v;
+    else return -1;
+    return 0;
+}
