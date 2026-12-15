@@ -52,6 +52,21 @@ def lqr(integral=None):
     return Kd.ravel(), np.log(cl) / TS
 
 
+# Ganancias más rígidas en posición del carro justo tras la captura (pasan a las nominales en K2_MS)
+Q_K2 = (600, 20, 30, 0.5)
+K2_MS = 1000
+
+
+def lqr_k2():
+    global Q
+    q0 = Q
+    Q = np.diag(Q_K2)
+    try:
+        return lqr()[0]
+    finally:
+        Q = q0
+
+
 def observer_gains(wo):
     """Observador predictor-corrector de un doble integrador con entrada de aceleración conocida.
     Polos del error en z = exp(-wo Ts) (dobles). Corrección: xh += l1 e, vh += l2 e."""

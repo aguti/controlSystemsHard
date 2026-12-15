@@ -17,13 +17,18 @@ from ctrl import Controller, Gains, SWING, BALANCE, FAULT
 SUB = 10
 
 
-def run(T=15.0, gains=None, err=None, seed=0, phi0=0.0, noise_cnt=0, delay_ticks=0, verbose=False, zero_err=0.0, res=True):
+def run(T=15.0, gains=None, err=None, seed=0, phi0=0.0, noise_cnt=0, delay_ticks=0, verbose=False, zero_err=0.0, res=True,
+        stribeck=True):
     """err: factores multiplicativos de la planta real frente al modelo del controlador."""
     rng = np.random.default_rng(seed)
-    e = dict(K=1.0, tau=1.0, u0=1.0, w0=1.0, b=1.0, c=1.0, fc=1.0, fr=1.0, zr=1.0)
+    e = dict(K=1.0, tau=1.0, u0=1.0, w0=1.0, b=1.0, c=1.0, fc=1.0, fr=1.0, zr=1.0, us=1.0)
     if err:
         e.update(err)
     K, tau, u0 = P.K_CART * e['K'], P.TAU_CART * e['tau'], P.U0_CART * e['u0']
+    us, uk0 = P.US_CART * e['u0'] * e['us'], P.UK0_CART * e['u0']
+    if not stribeck:
+        us, uk0 = u0, u0
+    stuck = True
     w0, b, c, fc = P.W0 * e['w0'], P.B * e['b'], P.C_VISC * e['c'], P.FC * e['fc']
     wr, zr = 2 * math.pi * P.FR_RES * e['fr'], P.ZR_RES * e['zr']
     xp, vp = 0.0, 0.0               # pivote (cuentas, cuentas/s), unido al motor por la resonancia
@@ -43,13 +48,21 @@ def run(T=15.0, gains=None, err=None, seed=0, phi0=0.0, noise_cnt=0, delay_ticks
         upipe.append(u)
         u_app = upipe.pop(0)
         for _ in range(SUB):
-            # carro (rozamiento seco con zona de parada)
-            drive = K * u_app
-            if abs(v) < 5 and abs(drive) <= K * u0:
-                acc = -v / tau
-            else:
-                s = math.copysign(1, v) if abs(v) >= 5 else math.copysign(1, drive)
-                acc = (K * (u_app - u0 * s) - v) / tau
+            # carro: rozamiento estático us, dinámico con efecto Stribeck
+            if stuck:
+                if abs(u_app) > us:
+                    stuck = False
+                    v = math.copysign(1e-3, u_app)
+                acc = 0.0
+                if stuck:
+                    v = 0.0
+            if not stuck:
+                uf = u0 - (u0 - uk0) * math.exp(-abs(v) / P.VS_CART)
+                acc = (K * (u_app - uf * math.copysign(1, v)) - v) / tau
+                vn = v + dt * acc
+                if vn * v <= 0 and abs(u_app) <= us:      # cruza por cero sin fuerza para seguir: se pega
+                    stuck = True
+                    acc, v = 0.0, 0.0
             if res:
                 ap = wr * wr * (x - xp) + 2 * zr * wr * (v - vp)
                 vp += dt * ap

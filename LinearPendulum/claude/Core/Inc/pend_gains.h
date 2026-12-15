@@ -11,6 +11,9 @@
 #define PG_K_CART        8212.000f
 #define PG_TAU_CART      0.07270f
 #define PG_U0_CART       0.0560f
+#define PG_US_CART       0.0650f     /* rozamiento estático */
+#define PG_UK0_CART      0.0400f     /* dinámico a baja velocidad (Stribeck) */
+#define PG_VS_CART       1000.0f
 
 /* Modelo del péndulo (phi desde colgando): phi'' = -w0^2 sin phi - c phi' - fc sgn phi' - b a cos phi */
 #define PG_W0            10.6980f
@@ -26,6 +29,14 @@
 #define PG_K3            -3.35387f
 #define PG_K4            -4.41064f
 #define PG_XI_MAX        0.2000f
+
+/* Ganancias tras la captura (Q = (600, 20, 30, 0.5)), pasan linealmente a PG_K* en PG_K2_MS */
+#define PG_K2_0          -26.46901f
+#define PG_K2_1          -13.50566f
+#define PG_K2_2          -46.03457f
+#define PG_K2_3          -4.29696f
+#define PG_K2_4          -4.40329f
+#define PG_K2_MS         1000u
 
 /* Notch sobre la aceleración pedida en equilibrio (12.0 Hz, Q = 0.7): resonancia motor-pivote a 14,5 Hz.
  * Biquad DF2T: b0 b1 b2 a1 a2 (a0 = 1) */
@@ -44,6 +55,12 @@
 
 /* Lazo interno, swing-up, conmutación y seguridad (valores por defecto de ctrl.Gains) */
 #define PG_KV            0.00036532f
+#define PG_FC_MODE       0
+#define PG_FC_K          1.0000f
+#define PG_FC_V          100.00f
+#define PG_FC_VST        30.00f
+#define PG_DITH_A        0.0000f
+#define PG_DITH_MS       4u
 #define PG_UMAX          0.950f
 #define PG_KE            0.0300f
 #define PG_E_REF         0.0000f

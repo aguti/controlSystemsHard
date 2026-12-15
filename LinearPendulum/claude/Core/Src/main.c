@@ -107,10 +107,10 @@ static void print_pgains(void)
     char b[400];
     const volatile pgains_t *g = &g_pg;
     snprintf(b, sizeof b,
-             "Q,k=%.3f/%.3f/%.3f/%.4f/%.3f,ximax=%.3f,notch=%d,kv=%.6f,umax=%.2f,ke=%.4f,eref=%.3f,estep=%.3f,emax=%.3f,aswing=%.2f,"
+             "Q,k=%.3f/%.3f/%.3f/%.4f/%.3f,ximax=%.3f,k2ms=%lu,notch=%d,fcmode=%d,fck=%.2f,fcv=%.0f,fcvst=%.0f,dith=%.3f/%lu,kv=%.6f,umax=%.2f,ke=%.4f,eref=%.3f,estep=%.3f,emax=%.3f,aswing=%.2f,"
              "kpx=%.2f,kdx=%.2f,xsoft=%.3f,kick=%.2f,kickms=%lu,thcatch=%.1f,wcatch=%.2f,thlost=%.1f,abal=%.2f,xfault=%.3f,"
              "settle=%lu/%ld,runlog=%lu\n",
-             g->k[0], g->k[1], g->k[2], g->k[3], g->k[4], g->xi_max, g->notch_on, g->kv, g->umax, g->ke, g->e_ref, g->e_step, g->e_max, g->a_swing,
+             g->k[0], g->k[1], g->k[2], g->k[3], g->k[4], g->xi_max, (unsigned long)g->k2_ms, g->notch_on, g->fc_mode, g->fc_k, g->fc_v, g->fc_vst, g->dith_a, (unsigned long)g->dith_ms, g->kv, g->umax, g->ke, g->e_ref, g->e_step, g->e_max, g->a_swing,
              g->kpx_sw, g->kdx_sw, g->x_soft, g->kick_a, (unsigned long)g->kick_ms, g->th_catch * 57.2958f, g->w_catch,
              g->th_lost * 57.2958f, g->a_bal, g->x_fault,
              (unsigned long)g_par.settle_ms, (long)g_par.settle_cnt, (unsigned long)g_par.run_log_div);

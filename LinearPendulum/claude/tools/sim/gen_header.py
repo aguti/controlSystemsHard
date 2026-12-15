@@ -26,6 +26,9 @@ out = f"""/* GENERADO por tools/sim/gen_header.py — no editar a mano. */
 #define PG_K_CART        {P.K_CART:.3f}f
 #define PG_TAU_CART      {P.TAU_CART:.5f}f
 #define PG_U0_CART       {P.U0_CART:.4f}f
+#define PG_US_CART       {P.US_CART:.4f}f     /* rozamiento estático */
+#define PG_UK0_CART      {P.UK0_CART:.4f}f     /* dinámico a baja velocidad (Stribeck) */
+#define PG_VS_CART       {P.VS_CART:.1f}f
 
 /* Modelo del péndulo (phi desde colgando): phi'' = -w0^2 sin phi - c phi' - fc sgn phi' - b a cos phi */
 #define PG_W0            {P.W0:.4f}f
@@ -41,6 +44,14 @@ out = f"""/* GENERADO por tools/sim/gen_header.py — no editar a mano. */
 #define PG_K3            {K[3]:.5f}f
 #define PG_K4            {K[4]:.5f}f
 #define PG_XI_MAX        {g.xi_max:.4f}f
+
+/* Ganancias tras la captura (Q = {design.Q_K2}), pasan linealmente a PG_K* en PG_K2_MS */
+#define PG_K2_0          {g.k2[0]:.5f}f
+#define PG_K2_1          {g.k2[1]:.5f}f
+#define PG_K2_2          {g.k2[2]:.5f}f
+#define PG_K2_3          {g.k2[3]:.5f}f
+#define PG_K2_4          {g.k2[4]:.5f}f
+#define PG_K2_MS         {g.k2_ms}u
 
 /* Notch sobre la aceleración pedida en equilibrio ({design.NOTCH_F} Hz, Q = {design.NOTCH_Q}): resonancia motor-pivote a 14,5 Hz.
  * Biquad DF2T: b0 b1 b2 a1 a2 (a0 = 1) */
@@ -59,6 +70,12 @@ out = f"""/* GENERADO por tools/sim/gen_header.py — no editar a mano. */
 
 /* Lazo interno, swing-up, conmutación y seguridad (valores por defecto de ctrl.Gains) */
 #define PG_KV            {g.kv:.8f}f
+#define PG_FC_MODE       {g.fc_mode}
+#define PG_FC_K          {g.fc_k:.4f}f
+#define PG_FC_V          {g.fc_v:.2f}f
+#define PG_FC_VST        {g.fc_vst:.2f}f
+#define PG_DITH_A        {g.dith_a:.4f}f
+#define PG_DITH_MS       {g.dith_ms}u
 #define PG_UMAX          {g.umax:.3f}f
 #define PG_KE            {g.ke:.4f}f
 #define PG_E_REF         {g.e_ref:.4f}f

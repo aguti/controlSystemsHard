@@ -32,9 +32,9 @@ class CController:
         return self.u
 
 
-ref, _ = sim.run(15)
+ref, _ = sim.run(15, stribeck=False)
 sim.Controller = CController
-c_log, _ = sim.run(15)
+c_log, _ = sim.run(15, stribeck=False)
 d = np.abs(ref - c_log)
 print("Python:", sim.summary(ref))
 print("C     :", sim.summary(c_log))

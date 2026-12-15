@@ -6,7 +6,7 @@ Todo en SI dentro del controlador: x (m), v (m/s), theta (rad, 0 = arriba), omeg
 import math
 from dataclasses import dataclass, field
 
-from params import CNT_PER_M, RAD_PER_CNT, TS, K_CART, TAU_CART, U0_CART, W0, C_VISC, B
+from params import CNT_PER_M, RAD_PER_CNT, TS, K_CART, TAU_CART, U0_CART, W0, C_VISC, B, US_CART, UK0_CART, VS_CART
 
 # estados de la máquina
 SWING, BALANCE, FAULT = 1, 2, 3
@@ -53,6 +53,17 @@ def default_afilt():
 class Gains:
     # LQR (a = -K s), s = [x, v, theta, omega, xi]  (xi = integral de x)
     k: tuple = None
+    # compensación de rozamiento del lazo interno: 0 = U0 tanh(vref/100) (original);
+    # 1 = consciente del estático: fc_k tanh(vref/fc_v) [uk(v) + (US - UK0) exp(-|v|/fc_vst)]
+    k2: tuple = None        # ganancias tras la captura (None = no)
+    k2_ms: int = 1000
+    fc_mode: int = 0
+    fc_k: float = 1.0
+    fc_v: float = 100.0
+    fc_vst: float = 30.0
+    # dither en equilibrio: onda cuadrada de amplitud dith_a (duty), semiperiodo dith_ms
+    dith_a: float = 0.0
+    dith_ms: int = 4
     afilt: tuple = None                 # sos del filtro sobre la aceleración pedida en equilibrio (None = sin filtro)
     xi_max: float = 0.2                 # límite de la integral (m·s), anti-windup: compensa hasta ~2 deg de error del cero
     # observadores (predictor-corrector)
@@ -66,9 +77,13 @@ class Gains:
     def __post_init__(self):
         if self.afilt is None:
             self.afilt = default_afilt()
+        import design
         if self.k is None:
-            import design
             self.k = tuple(design.lqr()[0])
+        if self.k2 is None:
+            self.k2, self.k2_ms = tuple(design.lqr_k2()), design.K2_MS
+        elif self.k2 == ():
+            self.k2 = None
     umax: float = 0.95
     # swing-up
     ke: float = 0.03                    # ganancia de energía
@@ -161,6 +176,10 @@ class Controller:
 
     def balance(self, th, w):
         k = self.g.k
+        if self.g.k2 is not None and self.t_state < self.g.k2_ms:
+            # tras la captura: ganancias rígidas que pasan linealmente a las nominales en k2_ms
+            f = self.t_state / self.g.k2_ms
+            k = [f * a + (1 - f) * b for a, b in zip(self.g.k, self.g.k2)]
         a = -(k[0] * self.xh + k[1] * self.vh + k[2] * th + k[3] * w)
         if len(k) > 4:
             self.xi = sat(self.xi + TS * self.xh, self.g.xi_max)
@@ -173,8 +192,15 @@ class Controller:
         ac = a * CNT_PER_M                              # cuentas/s^2
         vmeas = self.vh * CNT_PER_M
         self.vref += TS * ac
-        u = (TAU_CART * ac + self.vref) / K_CART + U0_CART * math.tanh(self.vref / 100.0) \
-            + g.kv * (self.vref - vmeas)
+        if g.fc_mode == 0:
+            ufc = U0_CART * math.tanh(self.vref / 100.0)
+        else:
+            av = abs(vmeas)
+            uf = U0_CART - (U0_CART - UK0_CART) * math.exp(-av / VS_CART) + (US_CART - UK0_CART) * math.exp(-av / g.fc_vst)
+            ufc = g.fc_k * math.tanh(self.vref / g.fc_v) * uf
+        u = (TAU_CART * ac + self.vref) / K_CART + ufc + g.kv * (self.vref - vmeas)
+        if self.state == BALANCE and g.dith_a > 0:
+            u += g.dith_a if (self.t_state // g.dith_ms) % 2 else -g.dith_a
         if abs(u) > g.umax:                             # anti-windup: la referencia sigue a la medida
             u = sat(u, g.umax)
             self.vref = vmeas

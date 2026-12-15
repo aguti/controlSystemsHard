@@ -28,3 +28,9 @@ X_LIM_SWITCH = 2080 / CNT_PER_M   # 0,2175 m
 #     x_pivote = R(s) x_motor,  R(s) = wr^2 / (s^2 + 2 zr wr s + wr^2)
 FR_RES = 14.49
 ZR_RES = 0.186
+
+# --- rozamiento del carro a baja velocidad (ensayo de arranque, 2026-12-15):
+#     estático US; dinámico U0 - (U0 - UK0) exp(-|v|/VS) (Stribeck: 0,04 a baja velocidad -> 0,056 rápido)
+US_CART = 0.065
+UK0_CART = 0.040
+VS_CART = 1000.0

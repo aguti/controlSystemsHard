@@ -13,9 +13,14 @@ typedef enum { PS_SWING = 1, PS_BALANCE = 2, PS_FAULT = 3 } pstate_t;
 
 typedef struct {
     float k[5];
+    float k2[5];         /* ganancias tras la captura */
+    uint32_t k2_ms;      /* duración de la transición (0 = sin) */
     float xi_max;
     int   notch_on;      /* notch sobre la aceleración en equilibrio */
     float kv, umax;
+    int   fc_mode;
+    float fc_k, fc_v, fc_vst, dith_a;
+    uint32_t dith_ms;
     float ke, e_ref, e_step, e_max, a_swing, kpx_sw, kdx_sw, x_soft, kick_a;
     uint32_t kick_ms;
     float th_catch, w_catch, th_lost, a_bal, x_fault;

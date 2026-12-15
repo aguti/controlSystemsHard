@@ -35,9 +35,13 @@ static inline float satf(float x, float m) { return x > m ? m : (x < -m ? -m : x
 void pend_gains_default(void)
 {
     g_pg.k[0] = PG_K0; g_pg.k[1] = PG_K1; g_pg.k[2] = PG_K2; g_pg.k[3] = PG_K3; g_pg.k[4] = PG_K4;
+    g_pg.k2[0] = PG_K2_0; g_pg.k2[1] = PG_K2_1; g_pg.k2[2] = PG_K2_2; g_pg.k2[3] = PG_K2_3; g_pg.k2[4] = PG_K2_4;
+    g_pg.k2_ms = PG_K2_MS;
     g_pg.xi_max = PG_XI_MAX;
     g_pg.notch_on = PG_NOTCH_ON;
     g_pg.kv = PG_KV; g_pg.umax = PG_UMAX;
+    g_pg.fc_mode = PG_FC_MODE; g_pg.fc_k = PG_FC_K; g_pg.fc_v = PG_FC_V; g_pg.fc_vst = PG_FC_VST;
+    g_pg.dith_a = PG_DITH_A; g_pg.dith_ms = PG_DITH_MS;
     g_pg.ke = PG_KE; g_pg.e_ref = PG_E_REF; g_pg.e_step = PG_E_STEP; g_pg.e_max = PG_E_MAX;
     g_pg.a_swing = PG_A_SWING; g_pg.kpx_sw = PG_KPX_SW; g_pg.kdx_sw = PG_KDX_SW;
     g_pg.x_soft = PG_X_SOFT; g_pg.kick_a = PG_KICK_A; g_pg.kick_ms = PG_KICK_MS;
@@ -102,7 +106,13 @@ static float balance(float th, float w)
 {
     const volatile pgains_t *g = &g_pg;
     xi = satf(xi + PG_TS * xh, g->xi_max);       /* integral de x: compensa el error del cero del ángulo */
-    float a = -(g->k[0] * xh + g->k[1] * vh + g->k[2] * th + g->k[3] * w + g->k[4] * xi);
+    float k[5];
+    for (int i = 0; i < 5; i++) k[i] = g->k[i];
+    if (t_state < g->k2_ms) {            /* tras la captura: rígidas -> nominales */
+        float f = (float)t_state / (float)g->k2_ms;
+        for (int i = 0; i < 5; i++) k[i] = f * g->k[i] + (1.0f - f) * g->k2[i];
+    }
+    float a = -(k[0] * xh + k[1] * vh + k[2] * th + k[3] * w + k[4] * xi);
     return satf(a, g->a_bal);
 }
 
@@ -112,8 +122,18 @@ static float accel_to_duty(float a)
     float ac = a * PG_CNT_PER_M;
     float vmeas = vh * PG_CNT_PER_M;
     vref += PG_TS * ac;
-    float u = (PG_TAU_CART * ac + vref) / PG_K_CART + PG_U0_CART * tanhf(vref / 100.0f)
-            + g_pg.kv * (vref - vmeas);
+    float ufc;
+    if (g_pg.fc_mode == 0) {
+        ufc = PG_U0_CART * tanhf(vref / 100.0f);
+    } else {   /* consciente del estático: rozamiento dinámico (Stribeck) + pico estático cerca de v = 0 */
+        float av = fabsf(vmeas);
+        float uf = PG_U0_CART - (PG_U0_CART - PG_UK0_CART) * expf(-av / PG_VS_CART)
+                 + (PG_US_CART - PG_UK0_CART) * expf(-av / g_pg.fc_vst);
+        ufc = g_pg.fc_k * tanhf(vref / g_pg.fc_v) * uf;
+    }
+    float u = (PG_TAU_CART * ac + vref) / PG_K_CART + ufc + g_pg.kv * (vref - vmeas);
+    if (state == PS_BALANCE && g_pg.dith_a > 0.0f)
+        u += ((t_state / g_pg.dith_ms) & 1u) ? g_pg.dith_a : -g_pg.dith_a;
     if (fabsf(u) > g_pg.umax) {          /* anti-windup: la referencia sigue a la medida */
         u = satf(u, g_pg.umax);
         vref = vmeas;
@@ -184,6 +204,13 @@ int pend_param_set(const char *n, float v)
     else if (!strcmp(n, "k4")) g->k[4] = v;
     else if (!strcmp(n, "ximax")) g->xi_max = v;
     else if (!strcmp(n, "notch")) g->notch_on = v != 0.0f;
+    else if (!strcmp(n, "k2ms") && v >= 0.0f) g->k2_ms = (uint32_t)v;
+    else if (!strcmp(n, "fcmode")) g->fc_mode = (int)v;
+    else if (!strcmp(n, "fck")) g->fc_k = v;
+    else if (!strcmp(n, "fcv") && v > 0.0f) g->fc_v = v;
+    else if (!strcmp(n, "fcvst") && v > 0.0f) g->fc_vst = v;
+    else if (!strcmp(n, "dith") && v >= 0.0f && v <= 0.1f) g->dith_a = v;
+    else if (!strcmp(n, "dithms") && v >= 1.0f) g->dith_ms = (uint32_t)v;
     else if (!strcmp(n, "kv")) g->kv = v;
     else if (!strcmp(n, "umax") && v > 0.0f && v <= 1.0f) g->umax = v;
     else if (!strcmp(n, "ke")) g->ke = v;
